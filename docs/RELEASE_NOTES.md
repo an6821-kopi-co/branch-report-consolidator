@@ -10,7 +10,14 @@ Checks every branch's weekly Excel report against your business rules, consolida
 4. If Windows says "Windows protected your PC", click **More info › Run anyway**. The app isn't code-signed; Windows asks only the first time.
 5. It opens on an example week. Press **Validate**, look through the tabs, then press **Build all three**. Keep the files in the folder together: the app reads its rules (config.yaml) and the examples from there.
 
-**Running from the code instead** (Windows, Mac or Linux; needs Python 3.11+): download **Source code (zip)**, unzip it, then double-click `run_windows.bat` on Windows or run `./run_mac_linux.sh` on Mac or Linux. The first start installs what it needs in about a minute.
+**Mac** (the .exe is Windows-only, so the app runs from the code):
+
+1. Install Python 3.11+ from [python.org](https://www.python.org/downloads/). The Mac's built-in Python is usually too old.
+2. Download **Source code (zip)** below and double-click it to unzip.
+3. Open **Terminal**, type `cd ` (with a space), drag the unzipped folder into the window and press Return.
+4. Type `bash run_mac_linux.sh` and press Return. The first start installs what it needs in about a minute.
+
+**Linux, or Windows from the code:** same steps, then `bash run_mac_linux.sh` (Linux) or double-click `run_windows.bat` (Windows).
 
 ### What's in it
 

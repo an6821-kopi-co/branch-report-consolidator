@@ -15,7 +15,14 @@
 3. Double-click **`BranchReportConsolidator.exe`** (if Windows hides file endings, it shows as `BranchReportConsolidator`, type **Application**). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
 4. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck.
 
-On a Mac or Linux, or if you'd rather run from the code: install [Python 3.11+](https://www.python.org/downloads/), download this repo (**Code › Download ZIP**, or **Source code (zip)** on the release page), unzip it, then double-click `run_windows.bat` (Windows) or run `./run_mac_linux.sh` (Mac or Linux). The first start sets itself up in about a minute.
+**Mac** (no `.exe` on Mac; the app runs from the code):
+
+1. Install [Python 3.11+ from python.org](https://www.python.org/downloads/). The Mac's built-in Python is usually too old.
+2. On the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), download **Source code (zip)** and double-click it to unzip.
+3. Open **Terminal** (Applications › Utilities), type `cd ` with a space after it, drag the unzipped folder into the Terminal window, and press Return.
+4. Type `bash run_mac_linux.sh` and press Return. The first start sets itself up in about a minute; after that it opens straight away.
+
+**Linux, or Windows from the code:** install Python 3.11+, download the source the same way, then run `bash run_mac_linux.sh` (Linux) or double-click `run_windows.bat` (Windows).
 
 ## Is this for you?
 
