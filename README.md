@@ -130,4 +130,17 @@ Built for **AN6821 Office Process Automation with Python**, MSc in Business Anal
 
 - Jingzhan Chan ([@jingzhanchan-hub](https://github.com/jingzhanchan-hub))
 
+## Team
+
+Built by the AN6821 Kopi & Co project team (MSc Business Analytics, NTU, 2026):
+
+| Member | GitHub |
+| --- | --- |
+| Chan Jingzhan | [@jingzhanchan-hub](https://github.com/jingzhanchan-hub) |
+| Adeline Yeo | [@Adeyeoo](https://github.com/Adeyeoo) |
+| Nicholas Tan | [@coqa1sn-cmd](https://github.com/coqa1sn-cmd) |
+| Wang Yang | [@yangbalu-wang](https://github.com/yangbalu-wang) |
+| Miao Yuxuan | [@yuxuanm1ao](https://github.com/yuxuanm1ao) |
+
+
 © 2026 the AN6821 Kopi & Co project team. All rights reserved: you may download and run the app to try it, but not reuse or redistribute the code without permission. See [LICENSE](LICENSE).
