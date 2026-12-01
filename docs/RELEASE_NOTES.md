@@ -1,21 +1,26 @@
 ## Branch Report Consolidator v1.0.0
 
-Checks every branch's weekly Excel report against your business rules, consolidates what can be trusted, writes each branch a note saying exactly what to fix, and builds the meeting deck.
+Checks every branch's weekly Excel report against your business rules, consolidates what can be trusted, chases what's late or wrong, writes each branch a note saying exactly what to fix, and builds the meeting deck.
 
 ### Download and run (Windows, no Python needed)
 
-1. Download **BranchReportConsolidator-v1.0.0-windows.zip** below and unzip it.
-2. Double-click **BranchReportConsolidator.exe**. If Windows says "Windows protected your PC", click **More info › Run anyway** (the app isn't code-signed).
-3. It opens on an example week. Press **Validate**, then **Build all three**.
+1. Under **Assets** below, click **BranchReportConsolidator-v1.0.0-windows.zip** (about 34 MB). Not "Source code": that is the raw code and needs Python.
+2. Right-click the downloaded zip › **Extract All…** › **Extract**. Documents or Desktop is fine; avoid Program Files.
+3. Open the extracted **BranchReportConsolidator** folder and double-click **BranchReportConsolidator.exe**. If Windows hides file endings, it shows as **BranchReportConsolidator** with type **Application**. The README.txt beside it repeats these steps.
+4. If Windows says "Windows protected your PC", click **More info › Run anyway**. The app isn't code-signed; Windows asks only the first time.
+5. It opens on an example week. Press **Validate**, look through the tabs, then press **Build all three**. Keep the files in the folder together: the app reads its rules (config.yaml) and the examples from there.
 
-Mac or Linux: download the source code below and run `./run_mac_linux.sh` (needs Python 3.11+).
+**Running from the code instead** (Windows, Mac or Linux; needs Python 3.11+): download **Source code (zip)**, unzip it, then double-click `run_windows.bat` on Windows or run `./run_mac_linux.sh` on Mac or Linux. The first start installs what it needs in about a minute.
 
 ### What's in it
 
-- Up to 26 rules: wrong week, old template, unknown item codes, impossible hours, stock that doesn't add up, unreported food-safety incidents, and a safety net that sets aside anything the app can't read.
-- Outputs: a consolidated Excel workbook with HQ accept/reject decisions, a Word note per branch, a PowerPoint flash deck.
-- Two ready-made setups with example data: **Kopi & Co** (40-outlet café chain) and **GreenBasket** (24-store mini-mart chain). Same code, different settings file.
+- **Up to 26 rules:** wrong week, old template, unknown item codes, impossible hours, stock that doesn't add up, unreported food-safety incidents, and a safety net that sets aside anything the app can't read.
+- **Unusual patterns:** flags branches whose wastage, labour productivity or forecast accuracy stands out from their peers or their own recent weeks, even when no rule is broken. Statistical (median and MAD); it never changes an outlet's status on its own.
+- **Follow-up tracker:** a deadline you set (day and time), a running list of late, missing and rejected submissions across weeks, and repeat offenders.
+- **Email drafts:** one ready-to-send email per branch to chase, saved as Outlook drafts (or .eml files). Nothing is sent automatically.
+- **Outputs:** a consolidated Excel workbook with HQ accept/reject decisions, a Word note per branch, a PowerPoint flash deck.
+- **Two ready-made setups** with example data: Kopi & Co (40-outlet café chain) and GreenBasket (24-store mini-mart chain). Same code, different settings file.
 - **Make blank template:** the workbook branches fill in, with dropdowns and checks built from the same rules.
 - Every release passes the automated tests and a self-test of the packaged app before it's attached here.
 
-Built for AN6821 Office Process Automation with Python, MSc Business Analytics, NTU. All companies and data are fictional.
+Built for AN6821 Office Process Automation with Python, MSc Business Analytics, NTU. All companies and data are fictional. © 2026 the AN6821 Kopi & Co project team. All rights reserved; see LICENSE.

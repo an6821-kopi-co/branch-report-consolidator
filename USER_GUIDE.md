@@ -4,7 +4,7 @@ For the HQ analyst who runs the weekly consolidation. It takes about five minute
 
 ## 1. Install (once)
 
-**Windows, no Python needed:** download `BranchReportConsolidator-…-windows.zip` from the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), unzip it anywhere you can save files (Documents or Desktop, not Program Files), and double-click `BranchReportConsolidator.exe`. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
+**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.0.0-windows.zip` (not "Source code"). Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
 
 **From the code (Windows, Mac or Linux):**
 
@@ -40,7 +40,7 @@ No real data yet? The app opens on a built-in example week, and **Generate sampl
 
 ## 3. Validate
 
-1. Start the app (double-click `run_windows.bat`, or `python app.py`).
+1. Start the app: double-click `BranchReportConsolidator.exe` if you downloaded the Windows app, or `run_windows.bat` / `./run_mac_linux.sh` if you are running from the code.
 2. **Input folder:** choose this week's folder. The line underneath shows OK or MISSING for each input. Fix anything MISSING before going on.
 3. **Week ending:** the app fills in the newest Sunday it finds. Change it if you need an earlier week.
 4. Press **Validate** (or Ctrl+R). A progress bar moves through the files; 40 outlets take a few seconds.

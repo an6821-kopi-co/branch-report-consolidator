@@ -10,11 +10,12 @@
 
 ## Try it in one minute (Windows, no Python needed)
 
-1. Download **`BranchReportConsolidator-…-windows.zip`** from the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and unzip it.
-2. Double-click **`BranchReportConsolidator.exe`**. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
-3. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck.
+1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.0.0-windows.zip`** (about 34 MB). Not "Source code": that is the raw code and needs Python.
+2. Right-click the downloaded zip › **Extract All…** › **Extract**, then open the **`BranchReportConsolidator`** folder it creates.
+3. Double-click **`BranchReportConsolidator.exe`** (if Windows hides file endings, it shows as `BranchReportConsolidator`, type **Application**). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
+4. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck.
 
-On a Mac or Linux, or if you'd rather run the code: install [Python 3.11+](https://www.python.org/downloads/), download this repo (**Code › Download ZIP**), then double-click `run_windows.bat` or run `./run_mac_linux.sh`. The first start sets itself up in about a minute.
+On a Mac or Linux, or if you'd rather run from the code: install [Python 3.11+](https://www.python.org/downloads/), download this repo (**Code › Download ZIP**, or **Source code (zip)** on the release page), unzip it, then double-click `run_windows.bat` (Windows) or run `./run_mac_linux.sh` (Mac or Linux). The first start sets itself up in about a minute.
 
 ## Is this for you?
 
