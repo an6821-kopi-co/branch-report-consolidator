@@ -1,7 +1,125 @@
-# branch-report-consolidator
-Python app that consolidates weekly Excel reports from many outlets into one validated workbook, a PowerPoint management deck, and a Word feedback note per outlet, flagging errors down to the cell.
-**Status:** data generator (Tier 1) complete; validator in progress.
+# Branch Report Consolidator
 
-## Contributors
+[![tests](https://github.com/an6821-kopi-co/branch-report-consolidator/actions/workflows/tests.yml/badge.svg)](https://github.com/an6821-kopi-co/branch-report-consolidator/actions/workflows/tests.yml)
+[![latest release](https://img.shields.io/github/v/release/an6821-kopi-co/branch-report-consolidator)](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/an6821-kopi-co/branch-report-consolidator/total)](https://github.com/an6821-kopi-co/branch-report-consolidator/releases)
 
-- Jingzhan Chan (@jingzhanchan-hub)
+**Does your head office collect the same Excel report from every branch, every week, and check it by hand?** This app checks all of them in seconds, combines what can be trusted, tells each branch exactly what to fix, and builds the meeting deck.
+
+![Validating a week of 40 café outlets, drilling into one outlet's problems, then switching to the mini-mart chain](docs/img/demo.gif)
+
+## Try it in one minute (Windows, no Python needed)
+
+1. Download **`BranchReportConsolidator-…-windows.zip`** from the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and unzip it.
+2. Double-click **`BranchReportConsolidator.exe`**. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
+3. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck.
+
+On a Mac or Linux, or if you'd rather run the code: install [Python 3.11+](https://www.python.org/downloads/), download this repo (**Code › Download ZIP**), then double-click `run_windows.bat` or run `./run_mac_linux.sh`. The first start sets itself up in about a minute.
+
+## Is this for you?
+
+If someone in your organisation copies numbers out of dozens of Excel files before a weekly meeting, yes.
+
+| Who | Their weekly Excel return |
+| --- | --- |
+| Restaurant and café chains | Wastage, staff hours, stock counts, incidents |
+| Retail and convenience chains | Write-offs, staffing |
+| Franchise groups | The same return from every franchisee |
+| Clinics, care homes, campuses | Rosters, supplies, incident logs |
+
+It comes with **two ready-made setups**, each with example data, so you can see it working before changing anything:
+
+| Setup | What the branches send | Rules checked |
+| --- | --- | --- |
+| **Kopi & Co**, a 40-outlet café chain | Cover, wastage log, staff hours, stock take, incidents | All 26 |
+| **GreenBasket**, a 24-store mini-mart chain | Cover, wastage log, staff hours | The 18 that apply (no stock take or incidents) |
+
+Both are fictional. Switch between them with **Open an example**. The mini-mart runs on exactly the same code as the café: only its settings file differs, which is the point. Your organisation would be a third settings file.
+
+## What it does
+
+- **Checks** every file against up to 26 business rules: wrong week, old template, unknown item codes, impossible hours, stock that doesn't add up, unreported food-safety incidents.
+- **Consolidates** what can be trusted. Suspect rows stay visible but uncounted until HQ accepts or rejects them; the app never edits a branch's file.
+- **Reports**: an Excel workbook with every exception linked to its row, a Word note telling each branch what to fix, and a PowerPoint flash deck for the meeting.
+- **Spots the unusual.** Statistics (no AI model) flag figures that pass every rule but stand out: a branch whose staff hours, wastage or stock result is far from the other branches this week, or from its own recent weeks. Each is a question for HQ, never an error. In testing it caught one branch's staff hours inflated by 30% in 10 runs out of 10 and wastage inflated by 50% in 9 of 10, where no rule caught any of them, and it stayed silent on normal weeks.
+- **Follows up.** Every run updates a tracker of which branches are late, still missing past the deadline, or owe a corrected file, and which branches keep having problems. One button writes an email draft to each branch that needs one, with its note attached. The app never sends anything: HQ checks each draft and presses Send.
+- **Hands out the template.** **Make blank template** writes the workbook branches fill in, built from the same rules it will be checked against: dropdowns for every list, the item codes, and number and date checks, so fewer mistakes reach HQ in the first place.
+
+| Output | What's in it |
+| --- | --- |
+| Consolidated workbook (Excel) | An outlet summary with live formulas, every exception linked to its row, all usable rows with held ones highlighted, and an HQ decision column the app reads back on the next run |
+| Branch notes (Word) | One per branch: its status, its week against the chain, and exactly what to fix |
+| Flash deck (PowerPoint) | The week in five numbers, whether the data can be trusted, rankings, escalations, the trend and this week's actions |
+| Unusual patterns (in the workbook and the app) | Each figure that stands out, what it was compared with, how unusual (modified z-score) and the question to ask the branch |
+| Follow-up tracker (Excel) | What to chase today, most overdue first; every branch's received time against the deadline, resends and when each problem was cleared; branches with repeat problems |
+| Email drafts | One per branch that needs one (missing file, please resend, entries to correct), as Outlook drafts or .eml files, with the branch's note attached |
+
+Examples of each are in [`examples/sample_output`](examples/sample_output). The [user guide](USER_GUIDE.md) walks through a full week, including how HQ accepts or rejects held rows.
+
+<p>
+<img src="docs/img/deck_five_numbers.png" width="49%" alt="Flash deck: the week in five numbers">
+<img src="docs/img/deck_wastage.png" width="49%" alt="Flash deck: the ten outlets with the highest wastage">
+</p>
+
+![Follow-up tab: what to chase today, with the deadline, resend dates and repeat branches](docs/img/app_followup.png)
+
+## Use it for your own organisation
+
+Interested in using it for real? Get in touch first (see [LICENSE](LICENSE)). This is how it adapts:
+
+
+A setup is one settings file, `config.yaml`. Copy [`setups/minimart.yaml`](setups/minimart.yaml) as a starting point and change:
+
+- the organisation's name, the template version and the file-name prefix branches use;
+- the sheet names and the Cover labels;
+- the allowed values (categories, reasons, roles, absence codes);
+- the thresholds, the severity of each rule, and the wording of each fix in the branch notes;
+- the submission deadline, how long branches have to resend, and the wording of every email.
+
+Put it in your data folder as `config.yaml` and the app uses it for that folder (otherwise the main `config.yaml` applies). Then press **Make blank template** and send the result to your branches.
+
+What a setup can't change yet: the column headings inside each sheet, and the four kinds of sheet (wastage, staff hours, stock take, incidents). A return with different columns needs a code change; [the developer notes](docs/DEVELOPER.md) say where.
+
+## How we know it works
+
+The sample-data generator plants known errors and records each one in an answer key, so every test can check the app's findings exactly.
+
+- Every pair of the 22 error types planted together in one file (231 pairs), and every error followed next week by each stock-take state (138 sequences): all caught.
+- Every threshold tested exactly on the line and just past it (72 cases).
+- Junk typed into random cells: every damaged row is flagged and the app never crashes.
+- 20 random stress runs with half the files faulty: 100% of planted errors caught, no false alarms. The mini-mart setup passes the same check.
+- Unusual patterns: one branch's staff hours inflated by 30% (no rule breaks) found 10 times in 10; nothing flagged on normal weeks.
+- A blank template, filled in with a real branch's figures, gives exactly the same result as the original file.
+- Every Windows release is built by GitHub Actions and must pass a self-test (both examples validated, every output, the tracker and the email drafts built) before it is attached.
+
+Run the tests yourself with `python -m pytest -q`.
+
+## What's in this repo
+
+```
+app.py               desktop app
+run_windows.bat      start from the code on Windows (run_mac_linux.sh on Mac or Linux)
+gui_logic.py         the app's logic, separate from the window
+validate.py          the rules and KPIs; also a command-line tool
+outputs.py, deck.py  the workbook, branch notes and flash deck
+template.py          the blank workbook branches fill in
+generate_data.py     sample data with planted errors (+ tier2.py, tier3.py)
+anomaly.py           unusual-pattern statistics (no AI model)
+evaluate.py          scores the validator against the answer key
+config.yaml          Kopi & Co's rules
+setups/minimart.yaml GreenBasket's rules
+tests/               automated tests
+packaging/           builds the Windows app
+examples/            example weeks for both setups, and the outputs they produce
+docs/                developer notes and images
+```
+
+## About
+
+Built for **AN6821 Office Process Automation with Python**, MSc in Business Analytics, Nanyang Technological University (2026). Kopi & Co, GreenBasket and all their data are fictional.
+
+**Contributors**
+
+- Jingzhan Chan ([@jingzhanchan-hub](https://github.com/jingzhanchan-hub))
+
+© 2026 the AN6821 Kopi & Co project team. All rights reserved: you may download and run the app to try it, but not reuse or redistribute the code without permission. See [LICENSE](LICENSE).

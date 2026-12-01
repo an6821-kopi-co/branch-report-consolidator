@@ -1,0 +1,229 @@
+# Kopi & Co branch report consolidator - shared configuration
+# Every business rule lives here, not in the code, so the same engine can be
+# pointed at another department's Excel return by editing this file only.
+
+company: "Kopi & Co"
+template_version: "v2.1"          # current outlet template; anything else is error #4
+filename_pattern: '^OPS-(?P<outlet>[A-Z]{2}\d{2})-(?P<week_end>\d{8})\.xlsx$'
+
+# --- Outlet workbook layout (Tier 1) ---------------------------------------
+sheets:
+  cover: "Cover"
+  wastage: "Wastage log"
+  manpower: "Manpower hours"
+  stock_take: "Stock take"           # Tier 2
+  incidents: "Incidents"             # Tier 3
+
+cover_labels:                      # label in column A -> field name
+  "Outlet code": outlet_code
+  "Outlet name": outlet_name
+  "Area": area
+  "Week ending": week_end
+  "Prepared by": prepared_by
+  "Template version": template_version
+  "Submitted on": submitted_on
+
+wastage_columns: ["Date", "Item code", "Item name", "Category", "Quantity", "Unit", "Reason", "Recorded by"]
+manpower_columns: ["Date", "Employee ID", "Role", "Rostered hours", "Actual hours", "Overtime hours", "Absence code"]
+stock_take_columns: ["Item code", "Item name", "Unit", "Opening qty", "Received qty", "Closing counted qty"]
+incident_columns: ["Date", "Time", "Type", "Severity", "Description", "Action taken", "Reported to", "Closed (Y/N)"]
+
+allowed_values:
+  category: ["Protein", "Produce", "Dairy", "Bakery", "Beverage", "Prepared"]
+  reason: ["Expired", "Spoilage", "Overproduction", "Prep trim", "Dropped or damaged", "Customer return"]
+  role: ["Manager", "Kitchen", "Service", "Cashier"]
+  absence_code: ["MC", "AL", "No-show"]
+  incident_type: ["Food safety", "Staff injury", "Customer complaint", "Equipment", "Security"]
+  incident_severity: [1, 2, 3]       # 3 = serious
+  incident_closed: ["Y", "N"]
+
+# Tier 3: who HQ must forward each escalation to (shown on the Exceptions sheet)
+escalate_to:
+  20: "Area manager"                 # severity 3 with no action taken
+  21: "Area manager"                 # food safety: always
+
+# --- Validation thresholds -------------------------------------------------
+thresholds:
+  wastage_pct_of_sales_warn: 3.0     # error #11 (3% of sales ~ 10% of food cost at 30% food cost)
+  max_daily_hours: 16                # error #12
+  splh_outlier_pct: 35               # error #15: SPLH more than 35% away from the chain median
+  held_rows_escalate_pct: 10         # >10% of rows on ANY one sheet held -> file becomes Blocking
+  food_cost_band: [15, 35]           # error #19: actual food cost % of sales outside this band
+  unexplained_variance_pct: 2.0      # error #23: |actual - theoretical - logged wastage| above 2% of sales
+
+# Severity rule (locked 23 Nov): Blocking = the whole file can't be trusted;
+# Held for review = a value would distort a KPI (kept, highlighted, not counted until HQ verifies);
+# Warning = data valid but the result is unusual, or the field feeds no KPI.
+# Short names shown in the app and on the Exceptions sheet
+error_names:
+  1: Filename doesn't follow OPS-<Code>-<YYYYMMDD>
+  2: Outlet sent no file
+  3: Duplicate file for the outlet and week
+  4: Old template version
+  5: Wrong week on the Cover
+  6: Workbook unreadable or a sheet missing
+  7: Unknown item code
+  8: Quantity zero, negative or text
+  9: Wastage reason blank or not in the list
+  10: Date outside the reporting week
+  11: Wastage above the threshold
+  12: Impossible hours
+  13: No hours and no absence code
+  14: No labour hours on a trading day
+  15: Sales per labour hour far from the chain
+  16: Opening stock differs from last week's closing
+  17: Closing count above opening + received
+  18: Stock item not counted
+  19: Food cost outside the band
+  20: Serious incident with no action taken
+  21: Food-safety incident
+  22: POS export and outlet master don't match
+  23: Unexplained stock usage
+  24: Menu item sold with no recipe
+  25: Value the app can't interpret
+  26: The app failed on this file
+
+# What an outlet should do about each error (used in the outlet's Word note)
+error_fixes:
+  1: Save the file as OPS-<outlet code>-<week-ending date as YYYYMMDD>.xlsx and send it again.
+  2: Send this week's report as soon as possible.
+  3: Send one file per week. Tell HQ which copy is the right one.
+  4: Download the current template (v2.1) and copy your figures into it.
+  5: Set the week-ending date on the Cover to the Sunday of the reporting week.
+  6: The file couldn't be opened, or a sheet is missing. Re-save it from the template and send it again.
+  7: Use an item code from the item list. Tell HQ if a new item is needed.
+  8: Enter the quantity as a number above zero, without units (2, not "2kg").
+  9: Choose a reason from the list.
+  10: Enter only dates in the reporting week (Monday to Sunday).
+  11: Wastage was high this week. Please check the entries and explain the main causes to your area manager.
+  12: Check the hours. A shift can't be longer than 16 hours or negative.
+  13: Enter the hours worked, or an absence code (MC, AL or No-show).
+  14: Add the staff hours for that day. The till shows sales, so the outlet was open.
+  15: Your sales per labour hour are far from other outlets'. Please check that all hours are entered.
+  16: The opening stock should equal last week's closing count. Please recheck the count.
+  17: The closing count is higher than opening stock plus deliveries. Please recount, or add the missing delivery.
+  18: Count this item and enter the closing quantity.
+  19: Food cost is outside the normal range. Please check that each delivery is entered once.
+  20: Record the action taken on this serious incident. Your area manager will follow up.
+  21: Food-safety incident. Your area manager will follow up; keep any evidence.
+  22: For HQ only, no action needed.
+  23: Stock used is much higher (or lower) than sales and logged wastage explain. Please check counts and log all wastage.
+  24: For HQ only. The till sold an item with no recipe.
+  25: A value in this cell couldn't be read. Enter it as the template expects (number, date or a value from the list).
+  26: For HQ only. The app couldn't process this file; HQ will look into it.
+
+severity:
+  1: Blocking
+  2: Blocking
+  3: Blocking
+  4: Blocking
+  5: Blocking
+  6: Blocking
+  7: Held for review
+  8: Held for review
+  9: Warning
+  10: Held for review
+  11: Warning
+  12: Held for review
+  13: Held for review
+  14: Held for review                # manpower KPIs for that outlet marked provisional
+  15: Warning
+  16: Held for review                # Tier 2 (stock take)
+  17: Held for review                # Tier 2
+  18: Held for review                # Tier 2
+  19: Warning                        # Tier 2
+  20: Warning                        # Tier 3; escalated to the area manager
+  21: Warning                        # Tier 3
+  22: Warning
+  23: Warning                        # Tier 2: unexplained variance = actual - theoretical - logged wastage
+  24: Held for review                # Tier 2: menu item sold with no recipe
+  25: Held for review                # Safety net: a value the validator can't interpret (text in a number
+                                     # column, a non-date, a negative count, an unknown or missing stock item)
+  26: Blocking                       # Safety net: the validator itself failed on this file (crash or
+                                     # failed self-check) - never let such a file through as OK
+
+# Tier 2 (recipes): recipes are written in g / ml / pcs; stock is counted in kg / L / pcs.
+unit_conversions:                    # recipe unit -> (stock unit, factor)
+  g: ["kg", 0.001]
+  ml: ["L", 0.001]
+  pcs: ["pcs", 1]
+
+# --- Unusual patterns (statistics, not rules: a question for HQ, never an error or a status change) ---
+anomaly:
+  enabled: true
+  z_threshold: 3.5                 # modified z-score above which a figure counts as unusual (3.5 is the usual cut-off)
+  min_branches: 8                  # fewer usable branches than this: no comparison is made
+  history_weeks: 4                 # earlier weeks read to learn each branch's own usual level
+  min_spread_pct: 3.0              # smallest spread used, as % of the typical level, so branches moving almost in
+                                   # step don't make a trivial difference look extreme
+
+# --- Submission deadline and follow-up (Settings tab: "Deadline and emails") ---
+submission:
+  deadline_day: "Monday"           # day after the reporting week (which ends on Sunday) that files are due
+  deadline_time: "12:00"           # 24-hour clock, local time
+  resend_within_days: 2            # a blocked file must come back within this many days of HQ's feedback
+  received_time: "cover"           # when a file counts as received: "cover" = the Submitted on date/time on its
+                                   # Cover; "file" = when the file was saved into the folder (use this when
+                                   # files are saved straight from email or a shared drive)
+
+# --- Email drafts (the app never sends: it writes drafts for HQ to check and send) ---
+email:
+  email_mode: "auto"               # auto = Outlook drafts on Windows if Outlook is installed, otherwise .eml files;
+                                   # outlook; or eml (files any mail program opens as a ready-to-send message)
+  hq_name: "{company} HQ Operations"
+  draft_for_ok: false              # also draft a note for branches with nothing to fix
+  subjects:
+    missing: "{company}: weekly report for w/e {week} not received"
+    blocking: "{company}: please resend your weekly report for w/e {week}"
+    provisional: "{company}: entries to correct in your report for w/e {week}"
+    ok: "{company}: your weekly report for w/e {week}"
+  bodies:
+    missing: |
+      Dear {manager},
+
+      We haven't received {outlet_name}'s weekly report for the week ending {week}. It was due {deadline}.
+      Please send it today, named {file_name}.
+
+      Thank you,
+      {hq_name}
+    blocking: |
+      Dear {manager},
+
+      We couldn't use {outlet_name}'s report for the week ending {week}:
+      {issues}
+
+      The attached note explains how to fix it. Please resend the corrected file by {resend_by}.
+
+      Thank you,
+      {hq_name}
+    provisional: |
+      Dear {manager},
+
+      Thank you for {outlet_name}'s report for the week ending {week}. A few entries are on hold until they are corrected:
+      {issues}
+
+      The attached note lists each one and how to fix it. Please resend the corrected file by {resend_by}.
+
+      Thank you,
+      {hq_name}
+    ok: |
+      Dear {manager},
+
+      Thank you for {outlet_name}'s report for the week ending {week}. Everything checked out. Your week against the chain is in the attached note.
+
+      {hq_name}
+
+# --- Generator assumptions (benchmark-anchored, see scenario doc) ----------
+generator:
+  outlets: 40
+  areas: ["East", "West", "North", "Central", "North-East"]
+  daily_sales_range: [2500, 5500]          # S$ base daily net sales per outlet
+  weekday_factor: [0.85, 0.85, 0.90, 0.95, 1.10, 1.25, 1.15]   # Mon..Sun
+  food_cost_pct: 0.30
+  waste_rate_range: [0.03, 0.08]           # 3-8% of food cost (benchmark 4-10%)
+  splh_range: [45, 60]                     # S$ sales per labour hour (labour ~28-32% of sales)
+  staff_per_outlet: 12
+  absence_prob: 0.03
+  avg_ticket: 12.0                         # S$ per transaction, for POS transaction counts
+  email_domain: "kopi-co.example"           # example manager emails (.example is reserved: never delivered)
+  late_share: 0.10                         # share of files sent after the deadline (example data)

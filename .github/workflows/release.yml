@@ -1,0 +1,54 @@
+# Builds the Windows app and attaches it to a GitHub Release.
+#
+# How to release: on GitHub, Releases > Draft a new release > choose a new tag such as v1.0.0 > Publish.
+# This workflow then runs on a Windows machine (about 6-8 minutes) and attaches
+# BranchReportConsolidator-v1.0.0-windows.zip to that Release. Every download of it is counted by GitHub.
+#
+# "Run workflow" on the Actions tab builds the same zip without a Release (download it from the run page),
+# which is the way to test a build before publishing.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write          # needed to attach the zip to the Release
+
+jobs:
+  windows-app:
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ github.event.release.tag_name || 'test-build' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -r requirements.txt pyinstaller
+      - name: Tests
+        run: python -m pytest -q
+      - name: Build the .exe
+        run: python packaging/build_app.py build --version ${{ env.VERSION }}
+      - name: Self-test the packaged app (validates both examples, builds every output)
+        shell: pwsh
+        run: |
+          $exe = "dist\BranchReportConsolidator\BranchReportConsolidator.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content dist\BranchReportConsolidator\selftest.txt
+          if ($p.ExitCode -ne 0) { throw "Self-test failed (exit code $($p.ExitCode))" }
+      - name: Zip
+        run: python packaging/build_app.py zip --version ${{ env.VERSION }}
+      - name: Attach to the Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/BranchReportConsolidator-*-windows.zip
+      - name: Keep the test build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BranchReportConsolidator-test-build-windows
+          path: dist/BranchReportConsolidator-*-windows.zip
