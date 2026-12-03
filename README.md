@@ -17,7 +17,7 @@
 
 **Mac** (no `.exe` on Mac; the app runs from the code):
 
-1. Install [Python 3.11+ from python.org](https://www.python.org/downloads/). The Mac's built-in Python is usually too old.
+1. Install [Python 3.11+ from python.org](https://www.python.org/downloads/). 
 2. On the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), download **Source code (zip)** and double-click it to unzip.
 3. Open **Terminal** (Applications › Utilities), type `cd ` with a space after it, drag the unzipped folder into the Terminal window, and press Return.
 4. Type `bash run_mac_linux.sh` and press Return. The first start sets itself up in about a minute; after that it opens straight away.
@@ -73,7 +73,7 @@ Examples of each are in [`examples/sample_output`](examples/sample_output). The 
 
 ## Use it for your own organisation
 
-Interested in using it for real? Get in touch first (see [LICENSE](LICENSE)). This is how it adapts:
+Interested in using it for real? This is how it adapts:
 
 
 A setup is one settings file, `config.yaml`. Copy [`setups/minimart.yaml`](setups/minimart.yaml) as a starting point and change:
@@ -132,7 +132,7 @@ Built for **AN6821 Office Process Automation with Python**, MSc in Business Anal
 
 ## Team
 
-Built by the AN6821 Kopi & Co project team (MSc Business Analytics, NTU, 2026):
+Built by the AN6821 Project Group 8 (MSc Business Analytics, NTU, 2026):
 
 | Member | GitHub |
 | --- | --- |
@@ -143,4 +143,4 @@ Built by the AN6821 Kopi & Co project team (MSc Business Analytics, NTU, 2026):
 | Miao Yuxuan | [@yuxuanm1ao](https://github.com/yuxuanm1ao) |
 
 
-© 2026 the AN6821 Kopi & Co project team. All rights reserved: you may download and run the app to try it, but not reuse or redistribute the code without permission. See [LICENSE](LICENSE).
+© 2026 the AN6821 Project Group 8. All rights reserved: you may download and run the app to try it, but not reuse or redistribute the code without permission. See [LICENSE](LICENSE).
