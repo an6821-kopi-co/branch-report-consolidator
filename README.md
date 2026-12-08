@@ -10,7 +10,7 @@
 
 ## Try it in one minute (Windows, no Python needed)
 
-1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.0.0-windows.zip`** (about 34 MB). Not "Source code": that is the raw code and needs Python.
+1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.0.1-windows.zip`** (about 34 MB). Not "Source code": that is the raw code and needs Python.
 2. Right-click the downloaded zip › **Extract All…** › **Extract**, then open the **`BranchReportConsolidator`** folder it creates.
 3. Double-click **`BranchReportConsolidator.exe`** (if Windows hides file endings, it shows as `BranchReportConsolidator`, type **Application**). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
 4. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck.
@@ -51,6 +51,7 @@ Both are fictional. Switch between them with **Open an example**. The mini-mart 
 - **Reports**: an Excel workbook with every exception linked to its row, a Word note telling each branch what to fix, and a PowerPoint flash deck for the meeting.
 - **Spots the unusual.** Statistics (no AI model) flag figures that pass every rule but stand out: a branch whose staff hours, wastage or stock result is far from the other branches this week, or from its own recent weeks. Each is a question for HQ, never an error. In testing it caught one branch's staff hours inflated by 30% in 10 runs out of 10 and wastage inflated by 50% in 9 of 10, where no rule caught any of them, and it stayed silent on normal weeks.
 - **Follows up.** Every run updates a tracker of which branches are late, still missing past the deadline, or owe a corrected file, and which branches keep having problems. One button writes an email draft to each branch that needs one, with its note attached. The app never sends anything: HQ checks each draft and presses Send.
+- **Leaves an audit trail.** Every run logs who ran it, the app version, a fingerprint of the settings used and of every input file, each outlet's result and every HQ decision. The workbook repeats this on its Run details and Decisions log sheets, so any figure can be traced to the exact files and rules that produced it.
 - **Hands out the template.** **Make blank template** writes the workbook branches fill in, built from the same rules it will be checked against: dropdowns for every list, the item codes, and number and date checks, so fewer mistakes reach HQ in the first place.
 
 | Output | What's in it |

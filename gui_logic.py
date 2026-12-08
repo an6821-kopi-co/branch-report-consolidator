@@ -145,13 +145,18 @@ def save_thresholds(vals: dict[str, float], path: Path | None = None) -> Path:
     new = {k: v for k, v in vals.items() if not k.startswith("food_cost_")}
     if "food_cost_low" in vals:
         new["food_cost_band"] = f"[{vals['food_cost_low']}, {vals['food_cost_high']}]"
+    changes = []
     for key, v in new.items():
-        text, n = re.subn(rf"(?m)^(\s+{key}:\s*)([^#\n]*?)(\s*(#.*)?)$", lambda m: f"{m[1]}{v}{m[3]}", text, count=1)
+        pattern = rf"(?m)^(\s+{key}:\s*)([^#\n]*?)(\s*(#.*)?)$"
+        m = re.search(pattern, text)
+        if m and m[2].strip() != str(v):
+            changes.append((key, m[2].strip(), str(v)))
+        text, n = re.subn(pattern, lambda m: f"{m[1]}{v}{m[3]}", text, count=1)
         if n != 1:
             raise KeyError(f"{key} not found in {path.name}")
     path.write_text(text, encoding="utf-8")
     validate.load_config(path.parent)          # fails loudly now, not mid-run, if the file is broken
-    log.info("Thresholds saved to %s (previous version kept as %s)", path.name, backup.name)
+    _log_changes("Thresholds", path, backup, changes)
     return backup
 
 
@@ -228,8 +233,12 @@ def _replace_values(path: Path, new: dict[str, str]) -> Path:
     text = path.read_text(encoding="utf-8")
     backup = path.with_suffix(".yaml.bak")
     shutil.copyfile(path, backup)
+    changes = []
     for key, v in new.items():
         pattern = rf'(?m)^(\s+{key}:\s*)("[^"\n]*"|[^#\n]*?)(\s*(#.*)?)$'
+        m = re.search(pattern, text)
+        if m and m[2].strip() != str(v):
+            changes.append((key, m[2].strip(), str(v)))
         text, n = re.subn(pattern, lambda m: f"{m[1]}{v}{m[3]}", text, count=1)
         if n != 1:
             raise KeyError(f"{key} not found in {path.name}: add it under submission: or email: (see config.yaml)")
@@ -239,8 +248,15 @@ def _replace_values(path: Path, new: dict[str, str]) -> Path:
     except Exception:
         shutil.copyfile(backup, path)                 # never leave a broken config behind
         raise
-    log.info("Settings saved to %s (previous version kept as %s)", path.name, backup.name)
+    _log_changes("Settings", path, backup, changes)
     return backup
+
+
+def _log_changes(what: str, path: Path, backup: Path, changes: list[tuple[str, str, str]]) -> None:
+    """Record what changed, from what to what, and who changed it: settings drive every rule."""
+    detail = "; ".join(f"{k}: {old} -> {new}" for k, old, new in changes) or "no values changed"
+    log.info("%s saved to %s by %s (previous version kept as %s): %s", what, path, validate.run_user(),
+             backup.name, detail)
 
 
 # ---------- follow-up and email drafts ----------

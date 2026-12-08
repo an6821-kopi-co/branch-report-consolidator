@@ -4,7 +4,7 @@ For the HQ analyst who runs the weekly consolidation. It takes about five minute
 
 ## 1. Install (once)
 
-**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.0.0-windows.zip` (not "Source code"). Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
+**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.0.1-windows.zip` (not "Source code"). Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
 
 **From the code (Windows, Mac or Linux):**
 
@@ -145,9 +145,17 @@ Everything else (the organisation's name, sheet names, Cover labels, file-name p
 | A draft has no address | Add the branch's address to the Manager email column of `outlet_master.xlsx` |
 | "Outlook couldn't make the drafts" | Open Outlook and try again, or set Email drafts to **eml** on the Settings tab |
 | "Windows protected your PC" when starting the .exe | Click **More info**, then **Run anyway**. The app isn't code-signed |
-| Error 26: "The app failed on this file" | The file is set aside so it can't distort the figures. The Log tab and `logs/app_<date>.log` say what failed |
+| Error 26: "The app failed on this file" | The file is set aside so it can't distort the figures. Its detail says what to do: check the file opens and uses the current template, then ask the outlet to resend. If the resent file fails too, send it with `logs/app_<date>.log` (the detail gives the run ID) to the app's maintainer |
 | Mac or Linux: "permission denied" | Start it with `bash run_mac_linux.sh`, not `./run_mac_linux.sh` |
 | Mac: "Python 3.11 or later is needed" or "This Python has no tkinter" | Install Python from python.org (not the Mac's built-in Python or Homebrew's), then run the command again |
 | Anything else | Check the **Log** tab, then `logs/app_<date>.log` in the app's folder |
 
 The app only reads outlet files. It never changes them.
+
+### The audit trail
+
+Each run leaves a record, so any figure can be traced back to the files and rules that produced it:
+
+- **The log** (`logs/app_<date>.log` in the app's folder, and the **Log** tab) starts every run with its run ID, the app version, the settings file used and its fingerprint, and who ran it. It then lists the input files (with a combined fingerprint), one line per outlet with its status and the rule numbers it broke, every HQ decision read and what happened to it, and how long the run took. Saving thresholds or deadline settings logs each value changed (old → new) and who changed it.
+- **The consolidated workbook** repeats this: **Read me** shows the run ID and settings used; **Run details** lists every input file with its size, time and SHA-256 fingerprint; **Decisions log** lists every HQ decision read in that run (applied, ignored because the outlet changed the row, or not applicable).
+- **The previous workbook** is kept as `consolidated_<date>.prev.xlsx` each time it is rebuilt, and the previous settings as `config.yaml.bak` each time they are saved.

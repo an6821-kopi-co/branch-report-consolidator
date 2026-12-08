@@ -1,10 +1,16 @@
-## Branch Report Consolidator v1.0.0
+## Branch Report Consolidator v1.0.1
 
 Checks every branch's weekly Excel report against your business rules, consolidates what can be trusted, chases what's late or wrong, writes each branch a note saying exactly what to fix, and builds the meeting deck.
 
+### What's new in v1.0.1
+
+- **Audit trail:** every run records who ran it, the app version, the settings used and a fingerprint of every input file, in the log and on two new workbook sheets (Run details, Decisions log). Every HQ decision and every settings change is logged.
+- **Clearer guidance** when the app can't process a file (error 26), and step-by-step Mac instructions.
+- No change to any rule or threshold: v1.0.0 results are unchanged.
+
 ### Download and run (Windows, no Python needed)
 
-1. Under **Assets** below, click **BranchReportConsolidator-v1.0.0-windows.zip** (about 34 MB). Not "Source code": that is the raw code and needs Python.
+1. Under **Assets** below, click **BranchReportConsolidator-v1.0.1-windows.zip** (about 34 MB). Not "Source code": that is the raw code and needs Python.
 2. Right-click the downloaded zip › **Extract All…** › **Extract**. Documents or Desktop is fine; avoid Program Files.
 3. Open the extracted **BranchReportConsolidator** folder and double-click **BranchReportConsolidator.exe**. If Windows hides file endings, it shows as **BranchReportConsolidator** with type **Application**. The README.txt beside it repeats these steps.
 4. If Windows says "Windows protected your PC", click **More info › Run anyway**. The app isn't code-signed; Windows asks only the first time.

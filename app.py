@@ -37,7 +37,7 @@ import gui_logic
 import template
 import validate
 
-APP_TITLE = "Branch Report Consolidator"
+APP_TITLE = f"Branch Report Consolidator v{validate.APP_VERSION}"
 EXAMPLES = [("Kopi & Co: café chain, 40 outlets (stock take and incidents)", "sample_input"),
             ("GreenBasket: mini-mart chain, 24 stores (wastage and hours)", "minimart_input")]
 STATUS_COLOURS = {"OK": "#e5f4e4", "Provisional": "#f9eeda", "Blocking": "#fbebeb"}

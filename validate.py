@@ -29,11 +29,13 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import getpass
 import hashlib
 import logging
 import re
 import sys
 import statistics
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +46,12 @@ from openpyxl.styles import Font, PatternFill
 # Packaged as a Windows .exe (PyInstaller), the app lives next to its config.yaml and examples, which stay
 # outside the .exe so HQ can still edit the rules.
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+APP_VERSION = "1.0.1"
+# HQ inputs besides the outlet files, recorded (with a content fingerprint) for every run
+HQ_INPUTS = ("item_master.xlsx", "outlet_master.xlsx", "recipes.xlsx", "POS_export_*.xlsx", "POS_items_*.xlsx")
+NEXT_STEP_26 = ("Next step for HQ: this file is left out of the totals. Check that it opens and uses the "
+                "current template, then ask the outlet to resend it. If the resent file fails too, send it "
+                "with this run's log (logs/app_<date>.log, run {run}) to the app's maintainer.")
 
 
 @dataclass
@@ -59,6 +67,23 @@ class Exception_:
 
 
 RESOLVED = ("Accepted by HQ", "Rejected by HQ")
+
+
+def file_sha256(path: Path) -> str:
+    """Content fingerprint of an input file: proves exactly which version a run checked."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def run_user() -> str:
+    """Who ran the app (the Windows or Linux login), for the run header and the decision log."""
+    try:
+        return getpass.getuser()
+    except Exception:
+        return "unknown"
 
 
 def fingerprint(row: dict) -> str:
@@ -161,6 +186,15 @@ class Validator:
         """decisions: {(file name, sheet, Excel row): ("Accept" | "Reject", row fingerprint)} from HQ's
         previous consolidated workbook (outputs.read_decisions)."""
         self.cfg = load_config(folder)
+        # run identity: which app version and which settings produced this result, run by whom
+        self.config_file = config_path(folder)
+        self.config_hash = file_sha256(self.config_file)[:12]
+        self.user = run_user()
+        self.run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.started: dt.datetime | None = None
+        self.duration: float | None = None
+        self.inputs: list[dict] = []          # every file this run read, with size, time and SHA-256
+        self.decision_log: list[dict] = []    # every HQ decision read, and what happened to it
         self.decisions = decisions or {}
         self.folder, self.week_end, self.scope = folder, week_end, scope
         self.week = {week_end - dt.timedelta(days=d) for d in range(7)}
@@ -611,24 +645,36 @@ class Validator:
         return False
 
     def apply_decisions(self) -> None:
-        """HQ's Accept/Reject on held rows (the HQ decision column of the consolidated workbook)."""
+        """HQ's Accept/Reject on held rows (the HQ decision column of the consolidated workbook). Every
+        decision read is recorded in decision_log with what happened to it, so each one can be audited."""
         if not self.decisions:
             return
         sheets = {"wastage": "wastage", "manpower": "manpower", "stock": "stock_take", "incidents": "incidents"}
-        applied = 0
+        applied, seen = 0, set()
+
+        def record(fname, outlet, sheet, row, decision, outcome, level=logging.INFO):
+            self.decision_log.append({"File": fname, "Outlet": outlet, "Sheet": sheet, "Row": row,
+                                      "Decision": decision, "Outcome": outcome})
+            log.log(level, "HQ decision: %s %s row %s -> %s: %s", fname, sheet, row, decision, outcome)
+
         for f in self.files:
             if f.skip_content:
                 continue
             for attr, key in sheets.items():
                 sheet = self.cfg["sheets"].get(key)
                 for r in getattr(f, attr):
-                    d = self.decisions.get((f.path.name, sheet, r["_row"]))
-                    if not d or not r["_held"]:
+                    k = (f.path.name, sheet, r["_row"])
+                    d = self.decisions.get(k)
+                    if not d:
                         continue
+                    seen.add(k)
                     decision, fp = d
+                    if not r["_held"]:
+                        record(f.path.name, f.outlet, sheet, r["_row"], decision, "Not needed: the row is no longer held")
+                        continue
                     if fp and fp != fingerprint(r):
-                        log.warning("%s %s row %s: HQ decision ignored - the row has changed since", f.path.name,
-                                    sheet, r["_row"])
+                        record(f.path.name, f.outlet, sheet, r["_row"], decision,
+                               "Ignored: the outlet has changed this row since the decision", logging.WARNING)
                         continue
                     mine = [e for e in self.exceptions if e.file == f.path.name and e.sheet == sheet
                             and e.row == r["_row"] and e.severity == "Held for review"]
@@ -642,15 +688,22 @@ class Validator:
                         note = "Accept noted, but the value can't be counted: fix it at source"
                     for e in mine:
                         e.resolution = note
+                    record(f.path.name, f.outlet, sheet, r["_row"], decision,
+                           f"Applied: {note[0].lower()}{note[1:]}" if note.endswith("by HQ")
+                           else "Not applied: the value can't be counted; the outlet must fix it")
                     applied += 1
-        log.info("%d HQ decisions applied", applied)
+        for k, (decision, _) in self.decisions.items():
+            if k not in seen:
+                record(k[0], "", k[1], k[2], decision, "Not applied: row not found this week, or its file is blocked")
+        log.info("%d HQ decisions applied (%d read)", applied, len(self.decision_log))
 
     def _guard(self, f: OutletFile, step: str, fn) -> None:
         """Safety net #26: if any check crashes on a file, block that file and carry on with the others."""
         try:
             fn()
         except Exception as e:                                 # deliberately broad: nothing may slip through
-            self.flag(f, "(file)", None, 26, f"Validator failed during {step}: {type(e).__name__}: {e}")
+            self.flag(f, "(file)", None, 26, f"Validator failed during {step}: {type(e).__name__}: {e}. "
+                                         + NEXT_STEP_26.format(run=self.run_id))
             f.status, f.skip_content = "Blocking", True
 
     def self_check(self) -> None:
@@ -677,14 +730,20 @@ class Validator:
             if f.status == "OK" and any(e.severity != "Warning" and e.resolution not in RESOLVED for e in mine):
                 problems.append("status OK despite Held/Blocking exceptions")
             if problems:
-                self.flag(f, "(file)", None, 26, "Validator self-check failed: " + " | ".join(problems))
+                self.flag(f, "(file)", None, 26, "Validator self-check failed: " + " | ".join(problems) + ". "
+                          + NEXT_STEP_26.format(run=self.run_id))
                 f.status = "Blocking"
 
     def run(self, progress=None) -> "Validator":
         """progress(done, total, message), if given, is called as the run moves on (the GUI's progress bar)."""
         tick = progress or (lambda *a: None)
+        self.started, t0 = dt.datetime.now(), time.perf_counter()
+        self.run_id = f"{self.started:%Y%m%d-%H%M%S}"
+        log.info("Run %s | app v%s | settings %s (fingerprint %s) | run by %s", self.run_id, APP_VERSION,
+                 self.config_file, self.config_hash, self.user)
         log.info("Week ending %s: reading %s", f"{self.week_end:%d %b %Y}", self.folder)
         self.discover()
+        self.record_inputs()
         n = len(self.files)
         log.info("%d outlet files found for this week; Tier 2/3 checks %s", n, "on" if self.tier2 else "off")
         for i, f in enumerate(self.files, 1):
@@ -701,8 +760,43 @@ class Validator:
         for e in self.exceptions:
             if e.error == 26:
                 log.error("%s: %s", e.file, e.detail)
+        self.log_outlets()
+        self.duration = time.perf_counter() - t0
+        log.info("Run %s finished in %.1f s", self.run_id, self.duration)
         tick(n + 1, n + 1, "Done")
         return self
+
+    def record_inputs(self) -> None:
+        """Size, modified time and SHA-256 of every file this run reads: the outlet files and HQ's inputs."""
+        paths = [(f.path, "Outlet file", f.outlet) for f in self.files]
+        for pat in HQ_INPUTS:
+            paths += [(p, "HQ input", "") for p in sorted(self.folder.glob(pat))]
+        self.inputs = []
+        for p, role, outlet in paths:
+            try:
+                st = p.stat()
+                self.inputs.append({"File": p.name, "Role": role, "Outlet": outlet, "Bytes": st.st_size,
+                                    "Modified": dt.datetime.fromtimestamp(st.st_mtime).replace(microsecond=0),
+                                    "SHA-256": file_sha256(p)})
+            except OSError as e:                              # unreadable: #6 will block it; note it here too
+                self.inputs.append({"File": p.name, "Role": role, "Outlet": outlet, "Bytes": None,
+                                    "Modified": None, "SHA-256": f"unreadable: {e}"})
+        combined = hashlib.sha256("".join(i["SHA-256"] for i in self.inputs).encode()).hexdigest()[:12]
+        log.info("Inputs: %d files (%d outlet files), combined fingerprint %s", len(self.inputs),
+                 len(self.files), combined)
+
+    def log_outlets(self) -> None:
+        """One line per outlet file (and per missing outlet): its status and which rules it broke. Skipped when
+        the log has been quietened (earlier weeks re-validated for trends), so only this week's run is listed."""
+        if log.getEffectiveLevel() > logging.INFO:
+            return
+        for f in sorted(self.files, key=lambda f: (f.outlet, f.path.name)):
+            mine = [e.error for e in self.exceptions if e.file == f.path.name]
+            rules = ", ".join(f"#{n}x{mine.count(n)}" if mine.count(n) > 1 else f"#{n}" for n in sorted(set(mine)))
+            log.log(logging.WARNING if f.status == "Blocking" else logging.INFO, "%s %s: %s%s", f.outlet,
+                    f.path.name, f.status, f" ({rules})" if rules else "")
+        for e in sorted((e for e in self.exceptions if e.error == 2), key=lambda e: e.outlet):
+            log.warning("%s: Missing (#2)", e.outlet)
 
     def status_table(self) -> tuple[list[str], list[list]]:
         """One row per outlet file: status and KPIs. Shared by the report and the app's Outlet status tab."""

@@ -136,7 +136,12 @@ def build_workbook(v: Validator, path: Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copyfile(path, path.with_suffix(".prev.xlsx"))
+        prev = path.with_suffix(".prev.xlsx")
+        try:
+            shutil.copyfile(path, prev)
+            log.info("Previous consolidated workbook kept as %s", prev.name)
+        except OSError as e:                              # never stop a build over the backup copy
+            log.warning("Couldn't keep the previous workbook as %s: %s", prev.name, e)
     kpis = outlet_kpis(v)
     chain = chain_kpis(v, kpis)
     issues = row_issues(v)
@@ -151,6 +156,8 @@ def build_workbook(v: Validator, path: Path) -> Path:
     lines = [(f"{cfg['company']} - consolidated weekly report", None),
              ("Week ending", f"{v.week_end:%a %d %b %Y}"),
              ("Generated", f"{dt.datetime.now():%d %b %Y %H:%M}"),
+             ("Run", f"{v.run_id}  |  app v{validate.APP_VERSION}  |  run by {v.user}  |  details on the Run details sheet"),
+             ("Settings used", f"{v.config_file}  (fingerprint {v.config_hash})"),
              ("Outlets", f"{chain['reported']} of {chain['outlets']} sent a file: {st['OK']} OK, {st['Provisional']} "
                          f"provisional, {st['Blocking']} blocking, {st['Missing']} missing"),
              ("Chain wastage", f"{chain['wastage_pct']}% of sales" if chain["wastage_pct"] is not None else "-"),
@@ -167,7 +174,11 @@ def build_workbook(v: Validator, path: Path) -> Path:
              ("", "Accept counts a row only if its values can be counted: text in a number column or an unknown "
                   "item must be fixed by the outlet."),
              ("", "A decision is ignored if the outlet has since changed that row (the Row check column)."),
-             ("", "The app never changes an outlet's file.")]
+             ("", "The app never changes an outlet's file."),
+             ("", None),
+             ("Audit trail", "Run details: every input file with its SHA-256 fingerprint. Decisions log: every HQ "
+                             "decision read in this run and what happened to it."),
+             ("", "The previous version of this workbook is kept as .prev.xlsx; the app's log is in its logs folder.")]
     for a, b in lines:
         ws.append([a, b])
     ws["A1"].font = Font(bold=True, size=14)
@@ -334,12 +345,45 @@ def build_workbook(v: Validator, path: Path) -> Path:
         for c in row:
             c.alignment = Alignment(wrap_text=True, vertical="top")
 
+    _audit_sheets(wb, v)
     try:
         wb.save(path)
     except PermissionError:
         raise PermissionError(f"Can't save {path.name}: it is probably open in Excel. Close it and try again.") from None
     log.info("Consolidated workbook written: %s", path)
     return path
+
+
+def _audit_sheets(wb, v: Validator) -> None:
+    """Run details (who, when, which app version and settings, every input with its fingerprint) and the
+    Decisions log (every HQ decision read in this run and what happened to it)."""
+    ws = wb.create_sheet("Run details")
+    meta = [("Run ID", v.run_id), ("App version", validate.APP_VERSION), ("Run by", v.user),
+            ("Started", f"{v.started:%d %b %Y %H:%M:%S}" if v.started else "-"),
+            ("Duration (s)", round(v.duration, 1) if v.duration is not None else "-"),
+            ("Week ending", f"{v.week_end:%d %b %Y}"), ("Input folder", str(v.folder)),
+            ("Settings file", str(v.config_file)), ("Settings fingerprint", v.config_hash)]
+    for a, b in meta:
+        ws.append([a, b])
+        ws.cell(ws.max_row, 1).font = Font(bold=True)
+    ws.append([])
+    head = ["File", "Role", "Outlet", "Bytes", "Modified", "SHA-256"]
+    ws.append(head)
+    for c in ws[ws.max_row]:
+        c.fill, c.font = HEADER_FILL, HEADER_FONT
+    for i in v.inputs:
+        ws.append([i[h] for h in head])
+    for col, w in zip("ABCDEF", (30, 13, 9, 10, 20, 66)):
+        ws.column_dimensions[col].width = w
+
+    ws = wb.create_sheet("Decisions log")
+    head = ["Run ID", "Read at", "Run by", "File", "Outlet", "Sheet", "Excel row", "HQ decision", "Outcome"]
+    _header(ws, head, {"Read at": 18, "File": 26, "Sheet": 14, "Outcome": 58})
+    when = f"{v.started:%d %b %Y %H:%M}" if v.started else ""
+    for d in v.decision_log:
+        ws.append([v.run_id, when, v.user, d["File"], d["Outlet"], d["Sheet"], d["Row"], d["Decision"], d["Outcome"]])
+    if not v.decision_log:
+        ws.append(["", "", "", "No HQ decisions were read in this run."])
 
 
 def consolidated_path(out_dir: Path, week: dt.date) -> Path:
