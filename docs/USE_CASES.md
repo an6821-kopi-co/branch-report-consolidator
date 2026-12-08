@@ -29,7 +29,7 @@ Organisations whose returns have a different shape can reuse the workflow: the s
 ## What you can change in config.yaml
 
 - Company name and how branch files are named (for example `OPS-KC01-20261122.xlsx`)
-- Sheet names and column headers of the branch template
+- Sheet names of the branch template (column headings stay fixed, because the checks read each column by name)
 - Allowed values: categories, reasons, roles, absence codes, incident types
 - Thresholds: wastage as % of sales, maximum daily hours, productivity outliers, food cost band
 - How sensitive the unusual-pattern check is
