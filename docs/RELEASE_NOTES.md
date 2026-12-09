@@ -1,16 +1,17 @@
-## Branch Report Consolidator v1.0.1
+## Branch Report Consolidator v1.1.0
 
-Checks every branch's weekly Excel report against your business rules, consolidates what can be trusted, chases what's late or wrong, writes each branch a note saying exactly what to fix, and builds the meeting deck.
+Checks every branch's weekly Excel report against your business rules, consolidates what can be trusted, chases what's late or wrong, writes each branch a note saying exactly what to fix and how it is doing against its targets, and builds the meeting deck.
 
-### What's new in v1.0.1
+### What's new in v1.1.0
 
-- **Audit trail:** every run records who ran it, the app version, the settings used and a fingerprint of every input file, in the log and on two new workbook sheets (Run details, Decisions log). Every HQ decision and every settings change is logged.
-- **Clearer guidance** when the app can't process a file (error 26), and step-by-step Mac instructions.
-- No change to any rule or threshold: v1.0.0 results are unchanged.
+- **Feedback for every branch:** each note now shows the branch's week against the chain median, its quarter and its targets (table and chart), and its last 8 weeks as a chart with the trend in plain words.
+- **Targets set by HQ, branch by branch:** **Targets sheet...** suggests each branch's own 8-week average in grey; HQ types the targets it wants. Only HQ's entries are used, and every change is logged.
+- **Every branch gets an email:** clean branches are emailed automatically through Outlook after HQ confirms; anything with an error is a draft for HQ to check. Never twice, never to placeholder addresses, all logged in `email_log.csv`.
+- Examples now cover 8 weeks. No change to any rule or threshold.
 
 ### Download and run (Windows, no Python needed)
 
-1. Under **Assets** below, click **BranchReportConsolidator-v1.0.1-windows.zip** (about 34 MB). Not "Source code": that is the raw code and needs Python.
+1. Under **Assets** below, click **BranchReportConsolidator-v1.1.0-windows.zip** (about 34 MB). Not "Source code": that is the raw code and needs Python.
 2. Right-click the downloaded zip › **Extract All…** › **Extract**. Documents or Desktop is fine; avoid Program Files.
 3. Open the extracted **BranchReportConsolidator** folder and double-click **BranchReportConsolidator.exe**. If Windows hides file endings, it shows as **BranchReportConsolidator** with type **Application**. The README.txt beside it repeats these steps.
 4. If Windows says "Windows protected your PC", click **More info › Run anyway**. The app isn't code-signed; Windows asks only the first time.
@@ -30,7 +31,7 @@ Checks every branch's weekly Excel report against your business rules, consolida
 - **Up to 26 rules:** wrong week, old template, unknown item codes, impossible hours, stock that doesn't add up, unreported food-safety incidents, and a safety net that sets aside anything the app can't read.
 - **Unusual patterns:** flags branches whose wastage, labour productivity or forecast accuracy stands out from their peers or their own recent weeks, even when no rule is broken. Statistical (median and MAD); it never changes an outlet's status on its own.
 - **Follow-up tracker:** a deadline you set (day and time), a running list of late, missing and rejected submissions across weeks, and repeat offenders.
-- **Email drafts:** one ready-to-send email per branch to chase, saved as Outlook drafts (or .eml files). Nothing is sent automatically.
+- **Emails:** one per branch with its note attached. Clean branches are sent automatically after HQ confirms (Outlook); branches with anything to fix get a draft for HQ to check and send.
 - **Outputs:** a consolidated Excel workbook with HQ accept/reject decisions, a Word note per branch, a PowerPoint flash deck.
 - **Two ready-made setups** with example data: Kopi & Co (40-outlet café chain) and GreenBasket (24-store mini-mart chain). Same code, different settings file.
 - **Make blank template:** the workbook branches fill in, with dropdowns and checks built from the same rules.

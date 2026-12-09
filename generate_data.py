@@ -15,7 +15,7 @@ Two modes
 Usage
 -----
   python generate_data.py --mode kit  --out timing_test_kit
-  python generate_data.py --mode full --weeks 3 --fault-rate 0.15 --out sample_data
+  python generate_data.py --mode full --weeks 8 --fault-rate 0.15 --out sample_data
 
 Libraries
 ---------
@@ -127,9 +127,13 @@ def round_qty(qty: float, unit: str) -> float | int:
     return min(40, max(1, round(qty))) if unit == "pcs" else min(6.0, max(0.1, round(qty, 1)))
 
 
-def simulate_week(rng: random.Random, cfg: dict, outlet: dict, items: list[dict], week_end: dt.date) -> dict:
-    """Return POS rows plus clean Wastage and Manpower rows for one outlet and one week."""
+def simulate_week(rng: random.Random, cfg: dict, outlet: dict, items: list[dict], week_end: dt.date,
+                  drift: dict | None = None) -> dict:
+    """Return POS rows plus clean Wastage and Manpower rows for one outlet and one week.
+    drift (full mode): {"waste": x, "splh": y} multipliers that give each outlet its own level and direction over
+    the weeks, so trends and targets have something real to show. They scale values; the random draws are the same."""
     g = cfg["generator"]
+    drift = drift or {"waste": 1.0, "splh": 1.0}
     days = [week_end - dt.timedelta(days=6 - i) for i in range(7)]   # Mon..Sun
     pos, wastage, manpower = [], [], []
 
@@ -144,7 +148,7 @@ def simulate_week(rng: random.Random, cfg: dict, outlet: dict, items: list[dict]
                     "transactions": max(1, round(sales / g["avg_ticket"]))})
 
         # --- Wastage: daily cost target split across 3-7 log entries ---------------
-        target = sales * g["food_cost_pct"] * rng.uniform(*g["waste_rate_range"])
+        target = sales * g["food_cost_pct"] * rng.uniform(*g["waste_rate_range"]) * drift["waste"]
         n_rows = rng.randint(3, 7)
         weights = [rng.random() for _ in range(n_rows)]
         for w in weights:
@@ -157,7 +161,7 @@ def simulate_week(rng: random.Random, cfg: dict, outlet: dict, items: list[dict]
                             "_phys": (item["code"], qty)})   # what was really wasted (for Tier 2 stock)
 
         # --- Manpower: hours needed = sales / SPLH, spread over the people on shift ---
-        hours_needed = sales / outlet["splh"]
+        hours_needed = sales / (outlet["splh"] * drift["splh"])
         n_on = min(len(staff), max(3, round(hours_needed / 8)))
         per_head = min(10.0, max(4.0, round(hours_needed / n_on * 2) / 2))   # nearest 0.5 h
         for person in rng.sample(staff, n_on):
@@ -477,10 +481,28 @@ def run(mode: str, out: Path, weeks: int, fault_rate: float, seed: int, week_end
         state = {o["code"]: {"rep": {}, "phys": {}} for o in outlets}
         prev_ok = {o["code"]: False for o in outlets}
         rng3 = random.Random(seed * 7919 + 3)                # Tier 3 incidents: its own stream too
+    # Outlet trajectories (full mode): a lasting level plus a weekly direction, on their own random stream so
+    # nothing else in the data changes. Anchored so the multiplier moves smoothly across the weeks.
+    paths = {}
+    if mode == "full":
+        rng4 = random.Random(seed * 7919 + 4)
+        for o in outlets:
+            level = rng4.uniform(0.85, 1.2)                                   # this outlet's usual wastage level
+            w_trend = rng4.choices([-0.05, 0.0, 0.04], weights=[35, 40, 25])[0]  # improving / steady / worsening
+            s_trend = rng4.choices([0.015, 0.0, -0.015], weights=[30, 50, 20])[0]
+            paths[o["code"]] = (level, w_trend, s_trend)
+
+    def drift_for(code: str, i: int) -> dict | None:
+        if code not in paths:
+            return None
+        level, w, sp = paths[code]
+        k = i - (len(week_ends) - 1) / 2                                     # centred on the middle week
+        return {"waste": level * (1 + w) ** k, "splh": (1 + sp) ** k}
+
     pos_rows, pos_item_rows, error_rows, kpi_rows, files_written = [], [], [], [], 0
-    for we in week_ends:
+    for wi, we in enumerate(week_ends):
         for outlet in outlets:
-            ow = simulate_week(rng, cfg, outlet, items, we)
+            ow = simulate_week(rng, cfg, outlet, items, we, drift_for(outlet["code"], wi))
             if mode == "full":                               # when the branch sent it (own stream: Tier 1 unchanged)
                 ow["submitted_on"] = submission_time(cfg, outlet["code"], we, seed)
             pos_rows += [[p["outlet"], p["date"], p["net_sales"], p["transactions"]] for p in ow["pos"]]
@@ -614,7 +636,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Kopi & Co sample-data generator (Tier 1; full mode adds Tier 2 stock take and Tier 3 incidents)")
     ap.add_argument("--mode", choices=["kit", "full"], default="kit")
     ap.add_argument("--out", type=Path, default=Path("timing_test_kit"))
-    ap.add_argument("--weeks", type=int, default=3, help="full mode: number of weeks")
+    ap.add_argument("--weeks", type=int, default=8, help="full mode: number of weeks")
     ap.add_argument("--fault-rate", type=float, default=0.15, help="full mode: share of files with faults")
     ap.add_argument("--seed", type=int, default=6821)
     ap.add_argument("--setup", default=None,

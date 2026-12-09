@@ -11,6 +11,9 @@ logs/
 reports/
 config.yaml.bak
 *.prev.xlsx
+_history/
+_charts/
+email_log.csv
 ~$*
 
 # Local test data (examples/ is kept on purpose)

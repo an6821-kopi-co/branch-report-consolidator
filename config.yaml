@@ -166,12 +166,16 @@ submission:
                                    # Cover; "file" = when the file was saved into the folder (use this when
                                    # files are saved straight from email or a shared drive)
 
-# --- Email drafts (the app never sends: it writes drafts for HQ to check and send) ---
+# --- Emails to branches: clean branches are emailed automatically, everything else is a draft for HQ ---
 email:
   email_mode: "auto"               # auto = Outlook drafts on Windows if Outlook is installed, otherwise .eml files;
                                    # outlook; or eml (files any mail program opens as a ready-to-send message)
   hq_name: "{company} HQ Operations"
-  draft_for_ok: false              # also draft a note for branches with nothing to fix
+  draft_for_ok: true               # every branch gets a draft, including those with nothing to fix
+                                   # (set to false to draft only for branches that must act)
+  auto_send_ok: true               # send clean branches' emails through HQ's Outlook after HQ confirms the batch;
+                                   # never for held, blocked or missing branches, placeholder addresses, or twice
+                                   # in one week. false = every email is a draft
   subjects:
     missing: "{company}: weekly report for w/e {week} not received"
     blocking: "{company}: please resend your weekly report for w/e {week}"
@@ -209,8 +213,13 @@ email:
     ok: |
       Dear {manager},
 
-      Thank you for {outlet_name}'s report for the week ending {week}. Everything checked out. Your week against the chain is in the attached note.
+      Thank you for {outlet_name}'s report for the week ending {week}. It was accepted with nothing to fix, and its figures are in this week's consolidated results.
 
+      This week: {headline}.
+
+      The attached note shows your week against the chain and your targets, and your last 8 weeks. Please take a look and let us know if anything stands out.
+
+      Thank you,
       {hq_name}
 
 # --- Generator assumptions (benchmark-anchored, see scenario doc) ----------

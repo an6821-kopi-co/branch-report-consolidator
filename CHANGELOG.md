@@ -2,6 +2,17 @@
 
 What changed in each version of the Branch Report Consolidator. Newest first.
 
+## v1.1.0 - 9 December 2026
+
+Performance feedback for every branch, targets set by HQ, and automatic emails to clean branches. No change to any rule or threshold.
+
+- **Branch notes** now show, after what to fix: the branch's week against the chain median, its quarter among the branches (no league table) and its targets, in a table and a chart; and its last 8 weeks as a chart, with the trend in plain words and how often it met its target. Weeks whose file was missing or blocked are gaps, never zeros, and no trend is claimed with fewer than 4 usable weeks.
+- **Targets, branch by branch, set by HQ.** **Targets sheet...** writes `targets.xlsx` with the app's suggestion in grey (each branch's own 8-week average) next to an empty HQ target column. Only HQ's entries are used; invalid ones are ignored and listed. The file is fingerprinted every run and every target change is logged.
+- **Every branch gets an email.** Clean branches get an acknowledgement with this week's headline figures, sent automatically through HQ's Outlook after HQ confirms the batch. Branches with anything to fix still get a draft for HQ to check and send. Guardrails: Outlook only, never to placeholder addresses, never twice in a week. Every email is recorded in `email_log.csv` with the run ID and user. Both behaviours can be switched off in Settings.
+- **Faster history.** Earlier weeks' branch figures are cached in `_history/` and reused only while every input file and the rules are unchanged (SHA-256), so 8 weeks of history doesn't mean re-checking 300 files.
+- **Examples** now cover 8 weeks (4 Oct to 22 Nov 2026), with branches that improve, hold steady or slip, and an illustrative `targets.xlsx`.
+- New dependency: matplotlib (charts in the notes).
+
 ## v1.0.1 - 8 December 2026
 
 Audit trail and clearer guidance. No change to any rule or threshold.

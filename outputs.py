@@ -23,6 +23,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 
+import insights
 import validate
 from validate import RESOLVED, Validator, as_date, fingerprint, is_num
 
@@ -478,6 +479,9 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
     folder = Path(out_dir) / f"notes_{v.week_end:%Y%m%d}"
     folder.mkdir(parents=True, exist_ok=True)
     escal = {int(k): val for k, val in (cfg.get("escalate_to") or {}).items()}
+    hist, targets = insights.context(v)
+    charts = folder / "_charts"
+    charts.mkdir(exist_ok=True)
     colours = {"OK": RGBColor(0x2E, 0x7D, 0x32), "Provisional": RGBColor(0xA1, 0x5C, 0x00),
                "Blocking": RGBColor(0xB3, 0x26, 0x1E), "Missing": RGBColor(0xB3, 0x26, 0x1E)}
     hq_only = {22, 24}
@@ -509,22 +513,6 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
         r.bold, r.font.color.rgb = True, colours[k["status"]]
         p.add_run(status_text[k["status"]])
 
-        if k["live"]:
-            doc.add_paragraph("Your week at a glance", style="Heading 1")
-            rows = [("Net sales (from the till)", _fmt(k["sales"], "S$"), _fmt(chain["sales"] / max(chain["live"], 1), "S$")
-                     + " average"),
-                    ("Wastage, % of sales", _fmt(k.get("wastage_pct"), "%"), _fmt(chain["wastage_pct"], "%")),
-                    ("Sales per labour hour", _fmt(k.get("splh"), "S$"), _fmt(chain["median_splh"], "S$") + " median")]
-            if v.tier2:
-                rows += [("Actual food cost, % of sales", _fmt(k.get("act_fc"), "%"), _fmt(chain["act_fc"], "%")),
-                         ("Stock used but not explained by sales or logged wastage", _fmt(k.get("unexplained_pct"), "%"),
-                          f"warning above {cfg['thresholds']['unexplained_variance_pct']}%")]
-            if v.tier3:
-                rows += [("Incidents logged (still open)", f"{k.get('incidents', 0)} ({k.get('open', 0)})", "")]
-            _table(doc, ["Measure", "Your outlet", "Chain"], rows, [8.5, 4, 4.5])
-            if k["open_holds"]:
-                doc.add_paragraph("Figures exclude entries on hold.").runs[0].italic = True
-
         f = files.get(k["code"])
         mine = [e for e in v.exceptions if e.outlet == k["code"]]      # includes extra copies (#3)
         mine = [e for e in mine if e.error not in hq_only]
@@ -550,6 +538,47 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
             for e in esc:
                 doc.add_paragraph(f"{names.get(e.error)}: passed to your {escal[e.error].lower()}.", style="List Bullet")
 
+        view = insights.outlet_view(v, hist, targets, k["code"])
+        if k["live"]:
+            doc.add_paragraph("Your week at a glance", style="Heading 1")
+            rows = []
+            for m in view:
+                rows.append((m["label"], insights.fmt(m["value"], m["unit"]), insights.fmt(m["chain"], m["unit"]),
+                             m["quarter"], insights.fmt(m["target"], m["unit"]) if m["target"] is not None else "-",
+                             "-" if m["met"] is None else ("Met" if m["met"] else "Not met")))
+            rows.insert(0, ("Net sales (from the till)", _fmt(k["sales"], "S$"),
+                            _fmt(chain["sales"] / max(chain["live"], 1), "S$") + " avg", "", "", ""))
+            if v.tier2:
+                rows.append(("Stock used but not explained by sales or logged wastage", _fmt(k.get("unexplained_pct"), "%"),
+                             f"warning above {cfg['thresholds']['unexplained_variance_pct']}%", "", "", ""))
+            if v.tier3:
+                rows.append(("Incidents logged (still open)", f"{k.get('incidents', 0)} ({k.get('open', 0)})", "", "", "", ""))
+            _table(doc, ["Measure", "Your outlet", "Chain median", "Your quarter", "Target", "Target met?"], rows,
+                   [5.4, 2.4, 2.6, 2.6, 2.0, 2.0])
+            note = ("Quarter: where your figure sits among this week's branches (top quarter = best 25%). "
+                    "Targets are set for your outlet by HQ.")
+            if k["open_holds"]:
+                note = "Figures exclude entries on hold. " + note
+            r = doc.add_paragraph().add_run(note)
+            r.italic, r.font.size = True, Pt(9)
+            png = insights.chart_week(view, k["code"], charts / f"{k['code']}_week.png")
+            if png:
+                doc.add_picture(str(png), width=Cm(17))
+
+        if any(m["weeks_usable"] for m in view):
+            doc.add_paragraph(f"Your last {len(hist['weeks'])} weeks", style="Heading 1")
+            png = insights.chart_trend(view, hist["weeks"], k["code"], charts / f"{k['code']}_trend.png")
+            if png:
+                doc.add_picture(str(png), width=Cm(17))
+            for m in view:
+                line = f"{m['label']}: {m['direction']}"
+                if m["weeks_met"] is not None:
+                    line += f"; at or better than your target in {m['weeks_met']} of {m['weeks_usable']} weeks"
+                doc.add_paragraph(line + ".", style="List Bullet")
+            r = doc.add_paragraph().add_run("Gaps are weeks when your file was missing or couldn't be used. "
+                                            "The chain line is the median of all branches that week.")
+            r.italic, r.font.size = True, Pt(9)
+
         foot = doc.add_paragraph()
         foot.alignment = WD_ALIGN_PARAGRAPH.LEFT
         run = foot.add_run(f"Produced automatically by the {cfg['company']} report app on {dt.date.today():%d %b %Y}"
@@ -561,7 +590,9 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
         except PermissionError:
             raise PermissionError(f"Can't save {path.name}: it is probably open in Word. Close it and try again.") from None
         paths.append(path)
-    log.info("%d outlet notes written to %s", len(paths), folder)
+    shutil.rmtree(charts, ignore_errors=True)            # the pictures are inside the notes now
+    log.info("%d outlet notes written to %s (%d weeks of history, %d branches with HQ targets)", len(paths), folder,
+             len(hist["weeks"]), len(targets))
     return paths
 
 

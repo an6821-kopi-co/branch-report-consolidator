@@ -4,7 +4,7 @@ For the HQ analyst who runs the weekly consolidation. It takes about five minute
 
 ## 1. Install (once)
 
-**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.0.1-windows.zip` (not "Source code"). Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
+**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.1.0-windows.zip` (not "Source code"). Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
 
 **From the code (Windows, Mac or Linux):**
 
@@ -28,12 +28,13 @@ Put the week's files in one folder, laid out like this:
     POS_export_<YYYYMMDD>.xlsx   daily sales from the till system
     recipes.xlsx                 menu and recipes (for the stock-take checks)
     POS_items_<YYYYMMDD>.xlsx    items sold per outlet (for the stock-take checks)
+    targets.xlsx                 optional: HQ's targets for each branch (section 7)
     outlet_files/
         OPS-KC01-20261122.xlsx   one workbook per outlet, named OPS-<outlet code>-<week-ending date>
         ...
 ```
 
-Keep last week's outlet files in `outlet_files` too: the app compares each opening stock with last week's closing count.
+Keep earlier weeks' outlet files in `outlet_files` too: the app compares each opening stock with last week's closing count, and each branch's note shows its last 8 weeks. The app keeps a cache of earlier weeks' figures in `_history` so it doesn't re-check them every time; a week is re-checked automatically if any of its files or the rules change.
 
 `recipes.xlsx` and `POS_items_…` are only for the stock-take and incident checks. Without them the app checks the Cover, wastage and staff hours, as in the mini-mart example. A folder may also hold its own `config.yaml`: then the app uses those rules for that folder (section 7).
 
@@ -76,7 +77,7 @@ Press **Build all three**, or one button at a time. Everything goes to the **Rep
 | File | Use it to |
 | --- | --- |
 | `consolidated_<date>.xlsx` | Review the week and decide on held rows |
-| `notes_<date>/<outlet>_<date>.docx` | Email each outlet its feedback |
+| `notes_<date>/<outlet>_<date>.docx` | Email each outlet its feedback: what to fix, then its week against the chain median and its targets (table and chart), its quarter among the branches, and its last 8 weeks (chart and trend in plain words) |
 | `flash_deck_<date>.pptx` | Present at the weekly meeting |
 | `exceptions_<date>.xlsx` | Keep a plain list of every exception |
 
@@ -98,16 +99,33 @@ Every Validate also updates **`follow_up_tracker.xlsx`** in the reports folder a
 - The table lists what to do now, most overdue first: **Chase for the file**, **Send note** (a corrected file is due by a date), **Await** (the email has gone; waiting until the due date), or **Chase** (the due date has passed).
 - **Repeat branches** are late, missing or blocked in two or more recent weeks. A call usually works better than another email.
 
-Press **Draft emails to branches** to make one email per branch that needs one, with its Word note attached:
+Press **Email branches** to email every branch, each with its Word note attached:
 
-| Branch | Email |
-| --- | --- |
-| No file, deadline passed | Reminder, with the file name to use |
-| File can't be used (Blocking) | Please resend, note attached |
-| Entries on hold (Provisional) | Entries to correct, note attached |
-| Nothing to fix | Only if "Also draft for branches with nothing to fix" is ticked |
+| Branch | Email | Sent by |
+| --- | --- | --- |
+| Nothing to fix (OK) | Acknowledgement with this week's headline figures and targets | **The app, automatically** (see below) |
+| Entries on hold (Provisional) | Entries to correct, note attached | Draft: HQ checks and sends |
+| File can't be used (Blocking) | Please resend, note attached | Draft: HQ checks and sends |
+| No file, deadline passed | Reminder, with the file name to use | Draft: HQ checks and sends |
 
-On Windows with Outlook, the drafts go into your Outlook **Drafts** folder. Otherwise they are `.eml` files in `email_drafts_<date>` in the reports folder: double-click one to open it in your mail program. **The app never sends anything.** Check each draft, then press Send. Addresses come from the **Manager email** column of `outlet_master.xlsx`.
+**Clean branches are emailed automatically; anything with an error waits for you.** Before sending, the app shows which clean branches it will email and asks you to confirm (No = keep them all as drafts). It only sends:
+
+- through your own Outlook on Windows (no password is stored anywhere); with `.eml` files nothing is sent;
+- to a real-looking address: placeholder addresses such as the examples' `@kopi-co.example` are never sent, so the examples stay drafts;
+- once per branch per week: pressing the button again never sends a second copy.
+
+Everything else goes into your Outlook **Drafts** folder (or `.eml` files in `email_drafts_<date>`): check each one, then press Send. Every email, sent or drafted, is recorded in **`email_log.csv`** in the reports folder with the run ID and who ran it. Addresses come from the **Manager email** column of `outlet_master.xlsx`. To stop automatic sending, untick **Send clean branches' emails automatically** in Settings; to email only branches that must act, untick **Also email branches with nothing to fix**.
+
+### Targets for each branch
+
+Targets are set by HQ, branch by branch. The app only suggests them.
+
+1. Validate a week, then press **Targets sheet...** on the Follow-up tab. It writes `targets.xlsx` in the data folder.
+2. The **grey** columns are the app's suggestion: each branch's own average over its last 8 usable weeks. They are never used as targets.
+3. Type HQ's target in the **HQ target** column next to each suggestion (copy the suggestion across, or set your own), and fill in **Set by** and **Set on**. Wastage and food cost targets are a maximum; sales per labour hour is a minimum. Leave a cell blank for no target.
+4. Save, close and Validate again. Each note now shows the target and whether it was met, this week and over the last 8 weeks.
+
+Pressing **Targets sheet...** again refreshes the suggestions and keeps everything HQ typed. Entries that aren't numbers, are out of range or name an unknown outlet are ignored and listed in the log. Every run fingerprints `targets.xlsx` and logs each target that changed since the last run.
 
 When a branch resends, save the new file over the old one in `outlet_files` and press Validate. The tracker counts the resend (Versions) and records when the problem cleared.
 

@@ -82,19 +82,18 @@ def test_quiet_reruns_of_earlier_weeks_dont_flood_the_log(folder, info_log):
     assert not [m for m in _messages(info_log) if ": Missing (#2)" in m or ".xlsx: " in m]
 
 
-def _decide(path: Path, picks: dict[str, str]) -> list[tuple]:
-    """Set HQ decisions on the first held row of each named sheet; returns (sheet, source file, row)."""
+def _decide(path: Path, picks: list[str]) -> list[tuple]:
+    """Set HQ decisions (in order) on the first held rows found on the data sheets; returns (sheet, row)."""
     wb, chosen = load_workbook(path), []
     for ws in wb.worksheets:
         head = [c.value for c in ws[1]]
-        if ws.title not in picks or "HQ decision" not in head:
+        if "HQ decision" not in head or "Status" not in head:
             continue
         i, s = head.index("HQ decision"), head.index("Status")
         for row in ws.iter_rows(min_row=2):
-            if row[s].value == "Held for review":
-                row[i].value = picks[ws.title]
+            if row[s].value == "Held for review" and len(chosen) < len(picks):
+                row[i].value = picks[len(chosen)]
                 chosen.append((ws.title, row))
-                break
     wb.save(path)
     return chosen
 
@@ -103,7 +102,7 @@ def test_every_hq_decision_is_logged_and_listed(folder, tmp_path, info_log):
     out = tmp_path / "out"
     v, _ = gui_logic.run_validation(folder, WEEK, out)
     book = outputs.build_workbook(v, outputs.consolidated_path(out, WEEK))
-    assert _decide(book, {"Stock take": "Reject", "Wastage": "Accept"})
+    assert len(_decide(book, ["Reject", "Accept"])) == 2
     v2, _ = gui_logic.run_validation(folder, WEEK, out)
     assert len(v2.decision_log) == 2
     outcomes = {d["Decision"]: d["Outcome"] for d in v2.decision_log}
@@ -118,10 +117,8 @@ def test_every_hq_decision_is_logged_and_listed(folder, tmp_path, info_log):
 
 def test_decision_on_a_changed_row_is_logged_as_ignored(folder, tmp_path, info_log):
     v = validate.Validator(folder, WEEK).run()
-    f = next(f for f in v.files if any(r["_held"] for r in f.wastage))
-    r = next(r for r in f.wastage if r["_held"])
-    sheet = v.cfg["sheets"]["wastage"]
-    stale = {(f.path.name, sheet, r["_row"]): ("Accept", "0" * 12)}     # fingerprint of an older version
+    e = next(e for e in v.exceptions if e.severity == "Held for review" and e.row)
+    stale = {(e.file, e.sheet, e.row): ("Accept", "0" * 12)}           # fingerprint of an older version
     v2 = validate.Validator(folder, WEEK, decisions=stale).run()
     assert v2.decision_log[0]["Outcome"].startswith("Ignored: the outlet has changed this row")
     assert any(rec.levelno == logging.WARNING and "Ignored" in rec.getMessage() for rec in info_log.records)
@@ -134,6 +131,7 @@ def test_decision_for_a_row_that_no_longer_exists_is_listed(folder):
 
 
 def test_safety_net_tells_hq_what_to_do(folder, monkeypatch):
+    blocked = {f.outlet for f in validate.Validator(folder, WEEK).run().files if f.status == "Blocking"}
     real = validate.Validator.check_file
 
     def crash_on_kc05(self, f):
@@ -147,7 +145,7 @@ def test_safety_net_tells_hq_what_to_do(folder, monkeypatch):
     assert len(e26) == 1 and e26[0].outlet == "KC05"
     assert "KeyError" in e26[0].detail                                 # for the maintainer
     assert "Next step for HQ" in e26[0].detail and v.run_id in e26[0].detail   # for HQ
-    assert all(f.status != "Blocking" or f.outlet in ("KC05", "KC25") for f in v.files)  # others unaffected
+    assert all(f.status != "Blocking" or f.outlet in blocked | {"KC05"} for f in v.files)  # others unaffected
 
 
 def test_workbook_carries_run_details_and_keeps_previous(folder, tmp_path, info_log):

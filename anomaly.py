@@ -101,23 +101,10 @@ def _rules_fired(v, code: str) -> set[int]:
 
 
 def earlier_kpis(folder: Path, week: dt.date, weeks: int) -> list[list[dict]]:
-    """Outlet KPIs for up to `weeks` earlier weeks found in the folder (oldest first)."""
-    import gui_logic                                   # here, not at the top: gui_logic imports this module
-    found = [w for w in gui_logic.available_weeks(folder) if w < week][:weeks]
-    out = []
-    level = log.level
-    log.setLevel(logging.WARNING)
-    try:
-        for w in sorted(found):
-            past = validate.Validator(Path(folder), w).run()
-            flagged = {e.outlet for e in past.exceptions}
-            rows = outputs.outlet_kpis(past)
-            for k in rows:                       # a week any rule flagged is no guide to the branch's usual level
-                k["clean"] = k["code"] not in flagged
-            out.append(rows)
-    finally:
-        log.setLevel(level)
-    return out
+    """Outlet KPIs for up to `weeks` earlier weeks found in the folder (oldest first). Cached per week in the
+    data folder, and only reused while every input file is unchanged (see insights.week_kpis)."""
+    import insights                                    # here, not at the top: insights imports gui_logic
+    return [insights.week_kpis(Path(folder), w) for w in insights.earlier_weeks(Path(folder), week, weeks)]
 
 
 def detect(v, folder: Path | None = None, history: list[list[dict]] | None = None) -> list[Finding]:

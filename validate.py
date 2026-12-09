@@ -46,9 +46,10 @@ from openpyxl.styles import Font, PatternFill
 # Packaged as a Windows .exe (PyInstaller), the app lives next to its config.yaml and examples, which stay
 # outside the .exe so HQ can still edit the rules.
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 # HQ inputs besides the outlet files, recorded (with a content fingerprint) for every run
-HQ_INPUTS = ("item_master.xlsx", "outlet_master.xlsx", "recipes.xlsx", "POS_export_*.xlsx", "POS_items_*.xlsx")
+HQ_INPUTS = ("item_master.xlsx", "outlet_master.xlsx", "recipes.xlsx", "POS_export_*.xlsx", "POS_items_*.xlsx",
+             "targets.xlsx")
 NEXT_STEP_26 = ("Next step for HQ: this file is left out of the totals. Check that it opens and uses the "
                 "current template, then ask the outlet to resend it. If the resent file fails too, send it "
                 "with this run's log (logs/app_<date>.log, run {run}) to the app's maintainer.")
@@ -114,7 +115,7 @@ log = logging.getLogger("kopi")       # the GUI shows these messages and writes 
 DEFAULTS = {
     "submission": {"deadline_day": "Monday", "deadline_time": "12:00", "resend_within_days": 2,
                    "received_time": "cover"},
-    "email": {"email_mode": "auto", "hq_name": "{company} HQ", "draft_for_ok": False, "subjects": {}, "bodies": {}},
+    "email": {"email_mode": "auto", "hq_name": "{company} HQ", "draft_for_ok": True, "auto_send_ok": True, "subjects": {}, "bodies": {}},
 }
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 

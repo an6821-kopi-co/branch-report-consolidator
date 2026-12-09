@@ -12,7 +12,8 @@ Design notes, rules and the test strategy for the Kopi & Co branch report consol
 | `evaluate.py` | Scores the validator against the answer key (recall, false positives, file status) |
 | `template.py` | The blank workbook branches fill in, built from the same config the validator uses |
 | `anomaly.py` | Unusual-pattern statistics: modified z-scores against other branches and against each branch's own history |
-| `tracker.py`, `mailer.py` | Follow-up tracker across weeks (deadline, lateness, resends, repeat branches) and email drafts to branches |
+| `tracker.py`, `mailer.py` | Follow-up tracker across weeks (deadline, lateness, resends, repeat branches); emails to branches (clean ones sent automatically within guardrails, the rest drafted for HQ) and `email_log.csv` |
+| `insights.py` | Branch targets (`targets.xlsx`: app suggests, HQ sets), 8-week history with a fingerprinted cache (`_history/`), quarters, plain-words trends and the two charts in each note (matplotlib) |
 | `config.yaml` | Kopi & Co's rules: every rule, threshold, name and piece of wording |
 | `setups/minimart.yaml` | GreenBasket's rules and its example-data catalogue: the second ready-made setup |
 | `packaging/build_app.py`, `.github/workflows/release.yml` | The Windows app: PyInstaller build, self-test, zip, attached to each GitHub Release |
@@ -101,8 +102,10 @@ After a validation, three buttons build what HQ takes away. **Build all three** 
 # Timing-test kit: 5 outlet files, 6 planted errors, 1 clean file
 python generate_data.py --mode kit --week-end 2026-11-22 --out timing_test_kit
 
-# Full data set for the app: 40 outlets x 3 weeks (~120 files), ~15% with faults, Tier 2 stock take and Tier 3 incidents included
-python generate_data.py --mode full --weeks 3 --fault-rate 0.15 --week-end 2026-11-22 --out sample_data
+# Full data set for the app: 40 outlets x 8 weeks (~320 files), ~15% with faults, Tier 2 stock take and Tier 3 incidents included.
+# Each outlet gets its own wastage level and a direction (improving, steady or slipping) on a separate random stream,
+# so notes have real trends; the kit is unaffected. The bundled examples are made exactly this way.
+python generate_data.py --mode full --weeks 8 --fault-rate 0.15 --week-end 2026-11-22 --out sample_data
 ```
 
 `--seed` (default 6821) makes runs repeatable: the same seed always produces the same files.
@@ -316,7 +319,7 @@ The validator is stateless: one week at a time. Chasing spans weeks, so `tracker
 - On the first run the tracker also reads up to three earlier weeks in the folder, marked *History*: they count towards repeat branches but are never listed as things to chase.
 - If the workbook is open in Excel the run still completes; the tab says the tracker wasn't saved.
 
-`mailer.make_drafts` picks a template per branch (missing after the deadline, blocking, provisional or "OK but something to confirm", optionally OK), fills `{placeholders}` from config (unknown ones are left as typed rather than failing), builds the Word notes if needed and writes either Outlook drafts (`win32com`, `CreateItem(0)`, `.Save()`, never `.Send()`) or `.eml` files with `X-Unsent: 1`, which mail programs open as a new message ready to send. `auto` uses Outlook when it is available and falls back to `.eml` if Outlook fails.
+`mailer.make_drafts` picks a template per branch (missing after the deadline, blocking, provisional or "OK but something to confirm", optionally OK), fills `{placeholders}` from config (unknown ones are left as typed rather than failing), builds the Word notes if needed and writes either Outlook items (`win32com`, `CreateItem(0)`) or `.eml` files with `X-Unsent: 1`, which mail programs open as a new message ready to send. `auto` uses Outlook when it is available and falls back to `.eml` if Outlook fails. Since v1.1 an "ok" email (nothing to fix) is `.Send()`-ed when `mailer.send_check` passes: `auto_send_ok` on, Outlook mode, a valid non-placeholder address, and no "Sent" line for that outlet and week in `email_log.csv`. The app asks HQ to confirm the batch first (`mailer.to_send` lists it). Everything else is `.Save()`-d as a draft. Every email is appended to `email_log.csv` (run ID, user, outcome).
 
 Why drafts and not sending: a wrong address in the outlet master would send one branch's figures to another, and sending needs a stored mail password. A human check of each draft removes both risks. Sending automatically, scheduled reminders before the deadline and a branch upload portal are listed as further work.
 

@@ -263,9 +263,11 @@ class App(tk.Tk):
         self.tracker_btn = ttk.Button(bar, text="Open tracker", state="disabled",
                                       command=lambda: self._open(self.followup.path))
         self.tracker_btn.pack(side="right")
-        self.draft_btn = ttk.Button(bar, text="Draft emails to branches", style="Accent.TButton", state="disabled",
+        self.draft_btn = ttk.Button(bar, text="Email branches", style="Accent.TButton", state="disabled",
                                     command=self.draft_emails)
         self.draft_btn.pack(side="right", padx=6)
+        self.targets_btn = ttk.Button(bar, text="Targets sheet...", state="disabled", command=self.make_targets)
+        self.targets_btn.pack(side="right", padx=6)
         cols = ["Outlet", "Week", "Status", "Next step", "Overdue (days)", "Issues for the branch", "Manager email"]
         self.fu_tree = self._tree(f, cols, [60, 70, 90, 270, 100, 340, 230])
         for st, colour in {"Missing": "#fbebeb", **STATUS_COLOURS}.items():
@@ -298,17 +300,33 @@ class App(tk.Tk):
                                        + rep) if rep else "No repeat branches in recent weeks.")
         self.tracker_btn.configure(state="normal")
         self.draft_btn.configure(state="normal")
+        self.targets_btn.configure(state="normal")
 
     def draft_emails(self):
         if self.busy or not self.validator:
             return
         v, out_dir = self.validator, Path(self.out_dir.get())
-        self._set_busy(True, "Making email drafts...")
+        self._set_busy(True, "Preparing emails...")
+
+        def prepare():
+            try:
+                drafts, sendable = gui_logic.email_plan(v, out_dir)
+                self.q.put(("confirm_email", drafts, sendable))
+            except Exception as e:
+                logging.getLogger("kopi").error("Email drafts failed:\n%s", traceback.format_exc())
+                self.q.put(("failed", f"{type(e).__name__}: {e}"))
+
+        threading.Thread(target=prepare, daemon=True).start()
+
+    def _deliver_emails(self, send: bool):
+        """Second step, after HQ has seen what would be sent: send the clean ones (if agreed), draft the rest."""
+        v, out_dir = self.validator, Path(self.out_dir.get())
+        self._set_busy(True, "Sending and drafting emails..." if send else "Making email drafts...")
 
         def work():
             try:
-                mode, drafts, folder = gui_logic.email_drafts(v, out_dir)
-                fu = gui_logic.follow_up(v, Path(self.folder.get()), out_dir)   # resend dates now run from the drafts
+                mode, drafts, folder = gui_logic.email_drafts(v, out_dir, send=send)
+                fu = gui_logic.follow_up(v, Path(self.folder.get()), out_dir)   # resend dates now run from the emails
                 self.q.put(("drafted", mode, drafts, folder, fu))
             except Exception as e:
                 logging.getLogger("kopi").error("Email drafts failed:\n%s", traceback.format_exc())
@@ -517,6 +535,25 @@ class App(tk.Tk):
         self.status.set(f"Blank template saved: {out}")
         self._open(out)
 
+    def make_targets(self):
+        """targets.xlsx in the data folder: the app's suggestions in grey, HQ's own targets kept."""
+        if self.busy or not self.validator:
+            return
+        v = self.validator
+        self._set_busy(True, "Working out suggested targets from the last 8 weeks...")
+
+        def work():
+            try:
+                import insights
+                path = insights.make_targets_sheet(v)
+                self.q.put(("built", f"Targets sheet ready: {path}. Grey = suggestion; type HQ's targets "
+                                     "next to them, save, then validate again.", [path]))
+            except Exception as e:
+                logging.getLogger("kopi").error("Targets sheet failed:\n%s", traceback.format_exc())
+                self.q.put(("failed", f"{type(e).__name__}: {e}"))
+
+        threading.Thread(target=work, daemon=True).start()
+
     # ---------- validation ----------
     def run_validation(self):
         if self.busy:
@@ -578,21 +615,45 @@ class App(tk.Tk):
                     self._show_results(msg[1], msg[2])
                     self.fill_followup(msg[3])
                     self.fill_patterns(msg[1])
+                elif kind == "confirm_email":
+                    _, drafts, sendable = msg
+                    review = len(drafts) - len(sendable)
+                    if not drafts:
+                        self._set_busy(False, "No branch needs an email this week.")
+                        messagebox.showinfo("Emails", "No branch needs an email this week.")
+                    elif sendable:
+                        names = ", ".join(d.outlet for d in sendable)
+                        ok = messagebox.askyesno("Send emails to clean branches?", (
+                            f"{len(sendable)} branch(es) have nothing to fix: {names}.\n\n"
+                            f"Send their acknowledgement and note now through Outlook?\n\n"
+                            f"The other {review} email(s) need your review and will be saved as Outlook drafts. "
+                            "Every email is recorded in email_log.csv.\n\nNo = save all of them as drafts."))
+                        self._deliver_emails(send=ok)
+                    else:
+                        self._deliver_emails(send=False)
                 elif kind == "drafted":
                     _, mode, drafts, folder, fu = msg
                     self.fill_followup(fu)
+                    sent = [d for d in drafts if d.sent]
+                    held = [d for d in drafts if not d.sent]
+                    clean_held = [d for d in held if d.kind == "ok"]
+                    why = ""
+                    if clean_held:
+                        reasons = sorted({d.note for d in clean_held if d.note})
+                        why = (f"\n\n{len(clean_held)} clean branch email(s) were drafted, not sent: "
+                               + "; ".join(reasons) + ".")
                     if not drafts:
                         self._set_busy(False, "No branch needs an email this week.")
-                        messagebox.showinfo("Email drafts", "No branch needs an email this week.")
+                        messagebox.showinfo("Emails", "No branch needs an email this week (or they were already sent).")
                     elif mode == "outlook":
-                        self._set_busy(False, f"{len(drafts)} drafts saved in Outlook.")
-                        messagebox.showinfo("Email drafts", f"{len(drafts)} drafts are in your Outlook Drafts folder. "
-                                            "Check each one, then press Send. The app hasn't sent anything.")
+                        self._set_busy(False, f"{len(sent)} sent, {len(held)} drafts in Outlook.")
+                        messagebox.showinfo("Emails", f"{len(sent)} email(s) sent to clean branches.\n"
+                                            f"{len(held)} draft(s) are in your Outlook Drafts folder: check each one, "
+                                            "then press Send." + why)
                     else:
                         self._set_busy(False, f"{len(drafts)} email drafts written to {folder}")
-                        messagebox.showinfo("Email drafts", f"{len(drafts)} drafts written to\n{folder}\n\nDouble-click "
-                                            "one to open it in your mail program, check it, then press Send. "
-                                            "The app hasn't sent anything.")
+                        messagebox.showinfo("Emails", f"{len(drafts)} drafts written to\n{folder}\n\nDouble-click "
+                                            "one to open it in your mail program, check it, then press Send." + why)
                         self._open(folder)
                 elif kind == "built":
                     self._set_busy(False, msg[1])
@@ -839,7 +900,7 @@ class GeneratorDialog(tk.Toplevel):
         self.resizable(False, False)
         self.transient(app)
         last_sunday = dt.date.today() - dt.timedelta(days=(dt.date.today().weekday() + 1) % 7)
-        self.weeks = tk.StringVar(value="3")
+        self.weeks = tk.StringVar(value="8")
         self.rate = tk.StringVar(value="0.15")
         self.seed = tk.StringVar(value="6821")
         self.week = tk.StringVar(value=f"{last_sunday:%Y-%m-%d}")

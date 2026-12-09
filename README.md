@@ -10,7 +10,7 @@
 
 ## Try it in one minute (Windows, no Python needed)
 
-1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.0.1-windows.zip`** (about 34 MB). Not "Source code": that is the raw code and needs Python.
+1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.1.0-windows.zip`** (about 34 MB). Not "Source code": that is the raw code and needs Python.
 2. Right-click the downloaded zip › **Extract All…** › **Extract**, then open the **`BranchReportConsolidator`** folder it creates.
 3. Double-click **`BranchReportConsolidator.exe`** (if Windows hides file endings, it shows as `BranchReportConsolidator`, type **Application**). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
 4. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck.
@@ -48,10 +48,11 @@ Both are fictional. Switch between them with **Open an example**. The mini-mart 
 
 - **Checks** every file against up to 26 business rules: wrong week, old template, unknown item codes, impossible hours, stock that doesn't add up, unreported food-safety incidents.
 - **Consolidates** what can be trusted. Suspect rows stay visible but uncounted until HQ accepts or rejects them; the app never edits a branch's file.
-- **Reports**: an Excel workbook with every exception linked to its row, a Word note telling each branch what to fix, and a PowerPoint flash deck for the meeting.
+- **Reports**: an Excel workbook with every exception linked to its row, a Word note for each branch, and a PowerPoint flash deck for the meeting.
+- **Gives every branch feedback, every week.** Each branch's note says what to fix, then shows its week against the chain median and its quarter among the branches, its targets, and its last 8 weeks as charts, with the trend in plain words. Targets are HQ's, branch by branch: the app suggests each branch's own 8-week average in grey, and HQ types the target it wants.
 - **Spots the unusual.** Statistics (no AI model) flag figures that pass every rule but stand out: a branch whose staff hours, wastage or stock result is far from the other branches this week, or from its own recent weeks. Each is a question for HQ, never an error. In testing it caught one branch's staff hours inflated by 30% in 10 runs out of 10 and wastage inflated by 50% in 9 of 10, where no rule caught any of them, and it stayed silent on normal weeks.
-- **Follows up.** Every run updates a tracker of which branches are late, still missing past the deadline, or owe a corrected file, and which branches keep having problems. One button writes an email draft to each branch that needs one, with its note attached. The app never sends anything: HQ checks each draft and presses Send.
-- **Leaves an audit trail.** Every run logs who ran it, the app version, a fingerprint of the settings used and of every input file, each outlet's result and every HQ decision. The workbook repeats this on its Run details and Decisions log sheets, so any figure can be traced to the exact files and rules that produced it.
+- **Follows up.** Every run updates a tracker of which branches are late, still missing past the deadline, or owe a corrected file, and which branches keep having problems. One button emails every branch its note. Clean branches are emailed automatically through HQ's Outlook once HQ confirms the batch; any branch with something to fix gets a draft that HQ checks and sends. Never twice, never to a placeholder address, and every email is logged.
+- **Leaves an audit trail.** Every run logs who ran it, the app version, a fingerprint of the settings used and of every input file (targets included), each outlet's result, every HQ decision, every target change and every email. The workbook repeats this on its Run details and Decisions log sheets, so any figure can be traced to the exact files and rules that produced it.
 - **Hands out the template.** **Make blank template** writes the workbook branches fill in, built from the same rules it will be checked against: dropdowns for every list, the item codes, and number and date checks, so fewer mistakes reach HQ in the first place.
 
 | Output | What's in it |
@@ -61,7 +62,8 @@ Both are fictional. Switch between them with **Open an example**. The mini-mart 
 | Flash deck (PowerPoint) | The week in five numbers, whether the data can be trusted, rankings, escalations, the trend and this week's actions |
 | Unusual patterns (in the workbook and the app) | Each figure that stands out, what it was compared with, how unusual (modified z-score) and the question to ask the branch |
 | Follow-up tracker (Excel) | What to chase today, most overdue first; every branch's received time against the deadline, resends and when each problem was cleared; branches with repeat problems |
-| Email drafts | One per branch that needs one (missing file, please resend, entries to correct), as Outlook drafts or .eml files, with the branch's note attached |
+| Emails | One per branch with its note attached: clean branches sent automatically after HQ confirms (Outlook); missing file, please resend and entries to correct saved as drafts for HQ to check; all logged in email_log.csv |
+| targets.xlsx | HQ's target for each branch and measure, next to the app's suggestion (the branch's own 8-week average, in grey) |
 
 Examples of each are in [`examples/sample_output`](examples/sample_output). The [user guide](USER_GUIDE.md) walks through a full week, including how HQ accepts or rejects held rows.
 
@@ -114,6 +116,7 @@ outputs.py, deck.py  the workbook, branch notes and flash deck
 template.py          the blank workbook branches fill in
 generate_data.py     sample data with planted errors (+ tier2.py, tier3.py)
 anomaly.py           unusual-pattern statistics (no AI model)
+insights.py          branch targets, 8-week trends and the charts in each note
 evaluate.py          scores the validator against the answer key
 config.yaml          Kopi & Co's rules
 setups/minimart.yaml GreenBasket's rules

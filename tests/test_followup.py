@@ -134,17 +134,34 @@ def test_email_drafts_are_eml_with_the_note(data):
     for d in drafts:
         assert d.to.endswith("@kopi-co.example")
         assert "{" not in d.subject and "{" not in d.body          # every placeholder filled
-        assert d.kind in ("blocking", "provisional", "missing")
+        assert d.kind in ("blocking", "provisional", "missing", "ok")
         if d.kind != "missing":
             assert d.attachment.exists()
-            assert statuses.get(d.outlet) != "OK" or d.kind == "provisional"
+            assert statuses.get(d.outlet) != "OK" or d.kind in ("provisional", "ok")
+        if d.kind == "ok":
+            assert statuses.get(d.outlet) == "OK" and "nothing to fix" in d.body
     msg = email.message_from_bytes(sorted(folder.glob("*.eml"))[0].read_bytes())
     assert msg["X-Unsent"] == "1"
     assert any(part.get_filename() for part in msg.walk())
     _, fu = run(data, now + dt.timedelta(minutes=5))
     drafted = {r["Outlet"] for r in fu.rows if r["Week ending"] == WEEK and r["Email drafted"]}
     assert drafted == {d.outlet for d in drafts}
-    assert all(r["Next step"].startswith("Await") for r in fu.open_items if r["Outlet"] in drafted)
+    assert all(r["Next step"].startswith("Await") for r in fu.open_items
+               if r["Outlet"] in drafted and r["Status"] != "Missing")     # a missing file is always chased
+
+
+def test_every_outlet_gets_a_draft_after_the_deadline(data):
+    v = validate.Validator(data, WEEK).run()
+    drafts = mailer.plan(v, data / "reports", now=DUE + dt.timedelta(hours=1))
+    assert sorted(d.outlet for d in drafts) == sorted(v.outlets)          # one each, clean outlets included
+    assert any(d.kind == "ok" for d in drafts)
+
+
+def test_clean_outlet_drafts_can_be_switched_off(data):
+    v = validate.Validator(data, WEEK).run()
+    v.cfg["email"]["draft_for_ok"] = False
+    drafts = mailer.plan(v, data / "reports", now=DUE + dt.timedelta(hours=1))
+    assert drafts and all(d.kind != "ok" for d in drafts)
 
 
 def test_missing_branch_gets_a_reminder_only_after_the_deadline(data):
@@ -173,7 +190,7 @@ def test_submission_settings_round_trip(tmp_path):
     vals, problems = gui_logic.check_submission({"deadline_day": "tuesday", "deadline_time": "9:30",
                                                  "resend_within_days": "3", "received_time": "file",
                                                  "email_mode": "eml", "hq_name": 'Ops "A" team',
-                                                 "draft_for_ok": "True"})
+                                                 "draft_for_ok": "True", "auto_send_ok": "False"})
     assert not problems
     gui_logic.save_submission(vals, tmp_path / "config.yaml")
     assert gui_logic.read_submission(tmp_path) == vals
@@ -189,3 +206,82 @@ def test_submission_settings_round_trip(tmp_path):
 def test_bad_settings_are_refused(raw, word):
     _, problems = gui_logic.check_submission(raw)
     assert problems and word in problems[0]
+
+
+# ---------- automatic sending for clean branches (Outlook faked) ----------
+class FakeOutlook:
+    def __init__(self):
+        self.sent, self.saved = [], []
+
+    def Dispatch(self, _):
+        outer = self
+
+        class Mail:
+            def __init__(self):
+                self.Attachments = type("A", (), {"Add": lambda *_: None})()
+
+            def Send(self):
+                outer.sent.append(self.To)
+
+            def Save(self):
+                outer.saved.append(self.To)
+
+        return type("App", (), {"CreateItem": lambda *_: Mail()})()
+
+
+@pytest.fixture
+def outlook(monkeypatch):
+    fake = FakeOutlook()
+    monkeypatch.setattr(mailer, "outlook_available", lambda: True)
+    win32 = type(sys)("win32com")
+    win32.client = fake
+    monkeypatch.setitem(sys.modules, "win32com", win32)
+    monkeypatch.setitem(sys.modules, "win32com.client", fake)
+    return fake
+
+
+def real_addresses(data):
+    """The example data uses .example addresses, which are never sent; give the branches real-looking ones."""
+    wb = load_workbook(data / "outlet_master.xlsx")
+    ws = wb.active
+    col = [c.value for c in ws[1]].index("Manager email")
+    for row in ws.iter_rows(min_row=2):
+        if row[col].value:
+            row[col].value = row[col].value.replace("kopi-co.example", "kopico.com.sg")
+    wb.save(data / "outlet_master.xlsx")
+
+
+def test_clean_branches_are_sent_and_the_rest_drafted(data, outlook):
+    real_addresses(data)
+    now = DUE + dt.timedelta(hours=1)
+    v = validate.Validator(data, WEEK).run()
+    mode, drafts, _ = mailer.make_drafts(v, data / "reports", mode="outlook", now=now)
+    sent = [d for d in drafts if d.sent]
+    assert mode == "outlook" and sent and all(d.kind == "ok" for d in sent)
+    assert all(not d.sent for d in drafts if d.kind != "ok")              # anything to fix: a draft for HQ
+    assert len(outlook.sent) == len(sent) and len(outlook.saved) == len(drafts) - len(sent)
+    rows = list(__import__("csv").DictReader(open(mailer.email_log_path(data / "reports"), encoding="utf-8-sig")))
+    assert {r["Outlet"] for r in rows if r["Result"] == "Sent"} == {d.outlet for d in sent}
+    assert all(r["Run ID"] == v.run_id for r in rows)
+    # running again never sends twice
+    outlook.sent.clear()
+    v2 = validate.Validator(data, WEEK).run()
+    _, again, _ = mailer.make_drafts(v2, data / "reports", mode="outlook", now=now + dt.timedelta(minutes=5))
+    assert not outlook.sent and not any(d.kind == "ok" for d in again)
+
+
+def test_placeholder_addresses_are_never_sent(data, outlook):
+    v = validate.Validator(data, WEEK).run()                           # example data: @kopi-co.example
+    _, drafts, _ = mailer.make_drafts(v, data / "reports", mode="outlook", now=DUE + dt.timedelta(hours=1))
+    assert not outlook.sent and not any(d.sent for d in drafts)
+    assert all("placeholder" in d.note for d in drafts if d.kind == "ok")
+
+
+def test_hq_can_decline_sending_or_switch_it_off(data, outlook):
+    real_addresses(data)
+    v = validate.Validator(data, WEEK).run()
+    mailer.make_drafts(v, data / "reports", mode="outlook", now=DUE + dt.timedelta(hours=1), send=False)
+    assert not outlook.sent
+    v.cfg["email"]["auto_send_ok"] = False
+    drafts = mailer.plan(v, data / "reports", now=DUE + dt.timedelta(hours=2))
+    assert mailer.to_send(v, data / "reports", drafts, "outlook") == []

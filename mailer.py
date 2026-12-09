@@ -1,16 +1,23 @@
 """
-mailer.py - email drafts to branches. The app never sends: HQ checks each draft and presses Send.
+mailer.py - emails to branches. Clean branches are emailed automatically; everything else is a draft HQ checks.
 
-Why drafts, not sending: a wrong address in the outlet master would send one branch's figures to another, and
-sending needs a mail password stored somewhere. A person reading each draft first removes both risks, and is how
-most HQ teams would start using this anyway.
+Who decides what (human in the loop):
+  - A branch with nothing to fix (kind "ok") gets its note sent automatically through HQ's own Outlook, after HQ
+    confirms the batch in the app ("Send N, draft M?"). Nothing in it needs a judgement.
+  - A branch with anything held, blocked or missing gets a DRAFT. HQ reads it, edits it if needed and presses Send.
+Guardrails on automatic sending (any one failing turns the email back into a draft):
+  - email: auto_send_ok is true, and the mode is Outlook (HQ's own mailbox: no password stored anywhere);
+  - the address looks like an email address and isn't a placeholder (.example, .test, .invalid, .localhost);
+  - the branch hasn't already been sent this week's email (re-running never sends twice).
+Every email, sent or drafted, is recorded in reports/email_log.csv with the run ID and who ran it.
 
 Which branches get a draft, and which wording (all wording is in config.yaml, email: subjects / bodies):
   missing     - no file and the deadline has passed: a reminder (no attachment)
   blocking    - the file can't be used: please resend, with the branch's note attached
   provisional - held entries the branch must correct, note attached (also used when the file is OK but something
                 still needs the branch, e.g. a duplicate copy)
-  ok          - nothing to fix, note attached (only if email: draft_for_ok is true)
+  ok          - nothing to fix: an acknowledgement with the branch's note attached, sent automatically when the
+                guardrails above allow (email: draft_for_ok false = no email at all for clean branches)
 
 Two ways to make the drafts (email: email_mode):
   outlook - a draft in HQ's own Outlook Drafts folder (Windows, Outlook installed; uses pywin32)
@@ -26,6 +33,7 @@ Libraries
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import logging
 import mimetypes
@@ -35,6 +43,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
 
+import insights
 import outputs
 import tracker
 import validate
@@ -50,6 +59,8 @@ class Draft:
     subject: str
     body: str
     attachment: Path | None
+    sent: bool = False            # True once Outlook has sent it
+    note: str = ""                # why it is a draft rather than sent, when it could have been sent
 
 
 class _Keep(dict):
@@ -82,6 +93,7 @@ def plan(v, out_dir: Path, now: dt.datetime | None = None) -> list[Draft]:
     notes_dir = Path(out_dir) / f"notes_{v.week_end:%Y%m%d}"
     need_notes = False
     drafts = []
+    hist, targets = insights.context(v)
     for code, m in v.outlets.items():
         if v.scope is not None and code not in v.scope:
             continue
@@ -96,7 +108,8 @@ def plan(v, out_dir: Path, now: dt.datetime | None = None) -> list[Draft]:
                   "manager": m.get("Manager") or "Outlet Manager", "week": f"{v.week_end:%d %b %Y}",
                   "deadline": f"{due:%a %d %b, %H:%M}", "resend_by": f"{resend_by:%a %d %b}",
                   "file_name": f"{cfg['file_prefix']}-{code}-{v.week_end:%Y%m%d}.xlsx",
-                  "issues": "\n".join(f"  - {i}" for i in issues) or "  - see the attached note"}
+                  "issues": "\n".join(f"  - {i}" for i in issues) or "  - see the attached note",
+                  "headline": insights.headline(insights.outlet_view(v, hist, targets, code))}
         values["hq_name"] = fill(em.get("hq_name", "{company} HQ"), values)
         subject = fill((em.get("subjects") or {}).get(kind, "{company}: weekly report for w/e {week}"), values)
         body = fill((em.get("bodies") or {}).get(kind, "Please see the attached note.\n\n{hq_name}"), values)
@@ -135,39 +148,142 @@ def _write_eml(drafts: list[Draft], folder: Path) -> list[Path]:
     return paths
 
 
-def _write_outlook(drafts: list[Draft]) -> int:
+def _write_outlook(drafts: list[Draft], send: set[str] | None = None) -> int:
+    """Each draft goes to Outlook's Drafts folder, except outlets in `send`, which are sent."""
     import win32com.client
     app = win32com.client.Dispatch("Outlook.Application")
+    send = send or set()
     for d in drafts:
         mail = app.CreateItem(0)                         # 0 = mail item
         mail.To, mail.Subject, mail.Body = d.to, d.subject, d.body
         if d.attachment and d.attachment.exists():
             mail.Attachments.Add(str(d.attachment.resolve()))
-        mail.Save()                                      # into Drafts; never .Send()
+        if d.outlet in send:
+            mail.Send()                                  # clean branch, guardrails passed, batch confirmed by HQ
+            d.sent = True
+        else:
+            mail.Save()                                  # into Drafts for HQ to check
     return len(drafts)
 
 
-def make_drafts(v, out_dir: Path, mode: str | None = None, now: dt.datetime | None = None) -> tuple[str, list[Draft], Path | None]:
-    """Make this week's drafts. Returns (where they went: "outlook" or "eml", the drafts, the .eml folder)."""
+# ---------- automatic sending for clean branches: guardrails and the email log ----------
+PLACEHOLDER_DOMAINS = (".example", ".test", ".invalid", ".localhost", ".local")
+LOG_FIELDS = ["Run ID", "Logged at", "Run by", "Week ending", "Outlet", "Kind", "To", "Subject", "Result"]
+
+
+def email_log_path(out_dir: Path) -> Path:
+    return Path(out_dir) / "email_log.csv"
+
+
+def already_sent(out_dir: Path, week: dt.date) -> set[str]:
+    """Outlets whose email for this week was sent in an earlier run."""
+    p = email_log_path(out_dir)
+    if not p.exists():
+        return set()
+    with p.open(newline="", encoding="utf-8-sig") as fh:
+        return {r["Outlet"] for r in csv.DictReader(fh) if r.get("Week ending") == f"{week:%Y-%m-%d}"
+                and r.get("Result") == "Sent"}
+
+
+def send_check(d: Draft, cfg: dict, sent_before: set[str]) -> str:
+    """Empty if this email may be sent automatically; otherwise the reason it stays a draft."""
+    if d.kind != "ok":
+        return "needs HQ review"
+    if not cfg["email"].get("auto_send_ok", True):
+        return "automatic sending is off (email: auto_send_ok)"
+    to = (d.to or "").strip().lower()
+    if "@" not in to or " " in to or to.startswith("@") or to.endswith("@"):
+        return "no valid email address in the outlet master"
+    if to.endswith(PLACEHOLDER_DOMAINS):
+        return "placeholder address (example data)"
+    if d.outlet in sent_before:
+        return "already sent this week"
+    return ""
+
+
+def to_send(v, out_dir: Path, drafts: list[Draft], mode: str | None = None) -> list[Draft]:
+    """The drafts that would be sent automatically (the app asks HQ to confirm this batch first)."""
+    mode = (mode or v.cfg["email"].get("email_mode") or "auto").lower()
+    if mode not in ("outlook", "auto") or not outlook_available():
+        for d in drafts:
+            if d.kind == "ok":
+                d.note = "sending needs Outlook on Windows"
+        return []
+    before = already_sent(out_dir, v.week_end)
+    out = []
+    for d in drafts:
+        why = send_check(d, v.cfg, before)
+        d.note = why if d.kind == "ok" else ""
+        if not why:
+            out.append(d)
+    return out
+
+
+def _log_emails(v, out_dir: Path, drafts: list[Draft], skipped: list[Draft], now: dt.datetime) -> None:
+    p = email_log_path(out_dir)
+    new = not p.exists()
+    rows = []
+    for d in drafts + skipped:
+        result = ("Sent" if d.sent else "Not emailed: already sent this week" if d in skipped
+                  else "Drafted for HQ review" + (f" ({d.note})" if d.note and d.note != "needs HQ review" else ""))
+        rows.append({"Run ID": getattr(v, "run_id", ""), "Logged at": f"{now:%Y-%m-%d %H:%M:%S}",
+                     "Run by": getattr(v, "user", ""), "Week ending": f"{v.week_end:%Y-%m-%d}", "Outlet": d.outlet,
+                     "Kind": d.kind, "To": d.to, "Subject": d.subject, "Result": result})
+        log.info("Email %s %s: %s", d.outlet, d.kind, result)
+    try:
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        with p.open("a", newline="", encoding="utf-8-sig") as fh:
+            w = csv.DictWriter(fh, fieldnames=LOG_FIELDS)
+            if new:
+                w.writeheader()
+            w.writerows(rows)
+    except PermissionError:
+        log.warning("Couldn't add to %s: it is open in Excel. The log file above has the same lines.", p.name)
+
+
+def make_drafts(v, out_dir: Path, mode: str | None = None, now: dt.datetime | None = None,
+                send: bool = True) -> tuple[str, list[Draft], Path | None]:
+    """Make this week's emails. Clean branches that pass every guardrail are sent (Outlook only) when `send` is
+    True; everything else is a draft. Returns (where they went: "outlook" or "eml", the emails, the .eml folder).
+    The app shows HQ the batch (to_send) and asks before calling this with send=True."""
+    now = now or dt.datetime.now()
     drafts = plan(v, out_dir, now)
     mode = (mode or v.cfg["email"].get("email_mode") or "auto").lower()
     folder = Path(out_dir) / f"email_drafts_{v.week_end:%Y%m%d}"
+    sent_before = already_sent(out_dir, v.week_end)
+    skipped = [d for d in drafts if d.kind == "ok" and d.outlet in sent_before]      # never email twice
+    drafts = [d for d in drafts if d not in skipped]
     if not drafts:
+        if skipped:
+            _log_emails(v, out_dir, [], skipped, now)
         return mode, [], None
+    sending = {d.outlet for d in to_send(v, out_dir, drafts, mode)} if send else set()
+    if not send:
+        for d in drafts:
+            if d.kind == "ok":
+                d.note = "HQ chose not to send automatically"
     if mode in ("outlook", "auto") and outlook_available():
         try:
-            n = _write_outlook(drafts)
-            log.info("%d email drafts saved in Outlook's Drafts folder", n)
+            n = _write_outlook(drafts, sending)
+            k = sum(d.sent for d in drafts)
+            log.info("%d emails: %d sent to clean branches, %d drafts in Outlook for HQ to check", n, k, n - k)
+            _log_emails(v, out_dir, drafts, skipped, now)
             tracker.mark_emailed(out_dir, v.week_end, [d.outlet for d in drafts], now)
             return "outlook", drafts, None
         except Exception as e:                           # Outlook closed, a security prompt, no profile...
+            _log_emails(v, out_dir, [d for d in drafts if d.sent], [], now)   # whatever did go out is on record
             if mode == "outlook":
-                raise RuntimeError(f"Outlook couldn't make the drafts ({type(e).__name__}: {e}). "
+                raise RuntimeError(f"Outlook couldn't make the emails ({type(e).__name__}: {e}). "
                                    "Open Outlook and try again, or set email_mode to eml.") from None
             log.warning("Outlook unavailable (%s); writing .eml files instead", e)
+            drafts = [d for d in drafts if not d.sent]
+            for d in drafts:
+                if d.kind == "ok":
+                    d.note = "Outlook failed; drafted instead"
     elif mode == "outlook":
         raise RuntimeError("Outlook drafts need Windows with Outlook installed. Set email_mode to eml or auto.")
     paths = _write_eml(drafts, folder)
     log.info("%d email drafts written to %s", len(paths), folder)
+    _log_emails(v, out_dir, drafts, skipped, now)
     tracker.mark_emailed(out_dir, v.week_end, [d.outlet for d in drafts], now)
     return "eml", drafts, folder

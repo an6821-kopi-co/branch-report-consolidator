@@ -168,9 +168,11 @@ SUBMISSION = [                                  # key, label, kind, help
     ("received_time", "Received time comes from", "choice:cover,file",
      "cover = Submitted on (Cover sheet); file = when saved to the folder"),
     ("email_mode", "Email drafts", "choice:auto,outlook,eml",
-     "auto = Outlook if installed, else .eml files. Never sends"),
+     "auto = Outlook if installed, else .eml files"),
     ("hq_name", "Sign emails as", "text", "{company} is replaced by the organisation's name"),
-    ("draft_for_ok", "Also draft for branches with nothing to fix", "bool", "Every branch gets a draft with its note"),
+    ("draft_for_ok", "Also email branches with nothing to fix", "bool", "On: every branch gets an email with its note, clean ones included. Off: only branches that must act"),
+    ("auto_send_ok", "Send clean branches' emails automatically", "bool",
+     "Outlook only, after you confirm. Branches with anything to fix always get a draft for you to check"),
 ]
 
 
@@ -226,6 +228,10 @@ def _yaml_scalar(v) -> str:
 
 def save_submission(vals: dict, path: Path) -> Path:
     """Same approach as the thresholds: change only the values on those lines, keep every comment."""
+    text = path.read_text(encoding="utf-8")
+    if "auto_send_ok" in vals and not re.search(r"(?m)^\s+auto_send_ok:", text):   # settings file from v1.0
+        text = re.sub(r"(?m)^(\s+)(draft_for_ok:[^\n]*\n)", r"\1\2\1auto_send_ok: true\n", text, count=1)
+        path.write_text(text, encoding="utf-8")
     return _replace_values(path, {k: _yaml_scalar(v) for k, v in vals.items()})
 
 
@@ -265,9 +271,16 @@ def follow_up(v: "validate.Validator", folder: Path, out_dir: Path):
     return tracker.update(v, out_dir, folder)
 
 
-def email_drafts(v: "validate.Validator", out_dir: Path):
+def email_plan(v: "validate.Validator", out_dir: Path):
+    """(all emails this week, the clean ones that would be sent automatically). Nothing is written or sent."""
     import mailer
-    return mailer.make_drafts(v, out_dir)
+    drafts = mailer.plan(v, out_dir)
+    return drafts, mailer.to_send(v, out_dir, drafts)
+
+
+def email_drafts(v: "validate.Validator", out_dir: Path, send: bool = True):
+    import mailer
+    return mailer.make_drafts(v, out_dir, send=send)
 
 
 # ---------- results ----------

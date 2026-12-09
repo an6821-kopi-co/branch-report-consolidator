@@ -3,4 +3,5 @@ PyYAML>=6.0
 pytest>=8.0
 python-docx>=1.1    # outlet notes (Word)
 python-pptx>=1.0    # flash deck (PowerPoint)
+matplotlib>=3.7     # charts in the outlet notes
 pywin32>=306; sys_platform == "win32"   # Outlook email drafts (optional: without it, .eml files)
