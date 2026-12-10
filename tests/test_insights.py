@@ -145,3 +145,17 @@ def test_clean_branch_email_carries_the_headline(data):
     drafts = mailer.plan(v, data / "reports", now=dt.datetime(2026, 11, 23, 13))
     ok = next(d for d in drafts if d.kind == "ok")
     assert "This week: Wastage, % of sales" in ok.body and "target 9.90%: met" in ok.body
+
+
+def test_reused_charts_show_every_week_and_each_branchs_own_data(data, tmp_path):
+    v = validate.Validator(data, WEEK).run()
+    hist, targets = insights.context(v)
+    a = insights.chart_trend(insights.outlet_view(v, hist, targets, "KC01"), hist["weeks"], "KC01", tmp_path / "a.png")
+    fig, parts = insights._FIGS[("trend", len(insights.measures(v)), tuple(hist["weeks"]))]
+    ax, chain, mine, _ = parts[0]
+    assert ax.get_xlim()[1] >= len(hist["weeks"]) - 1                  # the latest week is on the chart
+    assert ax.get_xticklabels()[-1].get_text() == f"{WEEK:%d %b}"
+    b = insights.chart_trend(insights.outlet_view(v, hist, targets, "KC02"), hist["weeks"], "KC02", tmp_path / "b.png")
+    want = [x for x in insights.series(hist, "KC02", "wastage_pct")]
+    got = [None if y != y else round(y, 2) for y in mine.get_ydata()]  # NaN -> None
+    assert got == want and a.read_bytes() != b.read_bytes()

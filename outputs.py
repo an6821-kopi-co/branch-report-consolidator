@@ -609,13 +609,6 @@ def history(folder: Path, week: dt.date, current: Validator | None = None, weeks
             except ValueError:
                 pass
     earlier = sorted(w for w in found if w < week and w.weekday() == 6)[-(weeks - 1):] if weeks > 1 else []
-    out = []
-    level = log.level
-    log.setLevel(logging.WARNING)                         # keep the log about this week's run
-    try:
-        for w in earlier:
-            out.append(chain_kpis(Validator(Path(folder), w).run()))
-    finally:
-        log.setLevel(level)
+    out = [insights.week_chain(Path(folder), w) for w in earlier]     # cached, re-checked if any file changed
     out.append(chain_kpis(current) if current else chain_kpis(Validator(Path(folder), week).run()))
     return out

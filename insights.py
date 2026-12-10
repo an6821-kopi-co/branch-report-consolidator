@@ -81,7 +81,8 @@ def week_kpis(folder: Path, week: dt.date) -> list[dict]:
     fp = _week_fingerprint(folder, week)
     try:
         saved = json.loads(cache.read_text(encoding="utf-8"))
-        if saved.get("fingerprint") == fp:
+        if saved.get("fingerprint") == fp and "chain" in saved:
+            _CHAIN[(str(folder), week)] = saved["chain"]
             return saved["rows"]
     except (OSError, ValueError, KeyError):
         pass
@@ -95,13 +96,40 @@ def week_kpis(folder: Path, week: dt.date) -> list[dict]:
     rows = outputs.outlet_kpis(past)
     for k in rows:                                      # a week any rule flagged is no guide to the usual level
         k["clean"] = k["code"] not in flagged
+    chain = outputs.chain_kpis(past)
     try:
         cache.parent.mkdir(exist_ok=True)
-        cache.write_text(json.dumps({"fingerprint": fp, "week": f"{week:%Y-%m-%d}", "rows": rows}, default=str),
-                         encoding="utf-8")
+        cache.write_text(json.dumps({"fingerprint": fp, "week": f"{week:%Y-%m-%d}", "rows": rows, "chain": chain},
+                                    default=str), encoding="utf-8")
     except OSError:
         pass                                            # read-only folder: just slower next time
+    _CHAIN[(str(folder), week)] = chain
     return rows
+
+
+_CHAIN: dict = {}
+
+
+def week_chain(folder: Path, week: dt.date) -> dict:
+    """Chain KPIs for an earlier week, from the same fingerprinted cache as week_kpis."""
+    chain = dict(_week_chain(folder, week))
+    if isinstance(chain.get("week"), str):              # JSON keeps dates as text
+        chain["week"] = dt.date.fromisoformat(chain["week"][:10])
+    return chain
+
+
+def _week_chain(folder: Path, week: dt.date) -> dict:
+    folder = Path(folder)
+    cache = folder / CACHE_DIR / f"kpis_{week:%Y%m%d}.json"
+    week_kpis(folder, week)                             # makes or validates the cache entry
+    if (str(folder), week) in _CHAIN:
+        return _CHAIN[(str(folder), week)]
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    if "chain" not in saved:                            # cache from before chain figures were kept
+        cache.unlink(missing_ok=True)
+        week_kpis(folder, week)
+        return _CHAIN[(str(folder), week)]
+    return saved["chain"]
 
 
 def earlier_weeks(folder: Path, week: dt.date, weeks: int) -> list[dt.date]:
@@ -382,57 +410,109 @@ def _plt():
     return plt
 
 
+_FIGS: dict = {}                 # one figure per chart shape, reused for every branch (much faster than rebuilding)
+
+
+def _week_fig(n: int):
+    plt = _plt()
+    fig, axes = plt.subplots(1, n, figsize=(6.7, 1.7), dpi=150)
+    axes = list(axes) if n > 1 else [axes]
+    parts = []
+    for ax in axes:
+        bars = ax.barh([0, 1], [0, 0], color=[OUTLET, CHAIN], height=0.55)
+        ax.set_yticks([0, 1])
+        ax.invert_yaxis()
+        labels = [ax.text(0, i, "", va="center", fontsize=7.5) for i in (0, 1)]
+        tline = ax.axvline(0, color=TARGET, ls="--", lw=1.2)
+        ttext = ax.text(0, 0.5, " target", color=TARGET, fontsize=6.5, ha="left", va="center",
+                        transform=ax.get_xaxis_transform())
+        ax.tick_params(axis="x", labelsize=6.5)
+        parts.append((ax, bars, labels, tline, ttext))
+    return fig, parts
+
+
 def chart_week(view: list[dict], code: str, path: Path) -> Path | None:
     """This week: the branch against the chain median, with HQ's target as a line."""
     view = [m for m in view if m["value"] is not None]
     if not view:
         return None
-    plt = _plt()
-    fig, axes = plt.subplots(1, len(view), figsize=(6.7, 1.7), dpi=150)
-    axes = axes if len(view) > 1 else [axes]
-    for ax, m in zip(axes, view):
+    key = ("week", len(view))
+    if key not in _FIGS:
+        _FIGS[key] = _week_fig(len(view))
+    fig, parts = _FIGS[key]
+    for (ax, bars, labels, tline, ttext), m in zip(parts, view):
         vals = [m["value"], m["chain"] or 0]
-        bars = ax.barh([code, "Chain"], vals, color=[OUTLET, CHAIN], height=0.55)
-        ax.invert_yaxis()
         top = max(vals + [m["target"] or 0]) * 1.3 or 1
         ax.set_xlim(0, top)
-        for b, x in zip(bars, vals):
-            ax.text(x + top * 0.02, b.get_y() + b.get_height() / 2, fmt(x, m["unit"]), va="center", fontsize=7.5)
-        if m["target"] is not None:
-            ax.axvline(m["target"], color=TARGET, ls="--", lw=1.2)
-            ax.text(m["target"], 0.5, " target", color=TARGET, fontsize=6.5, ha="left", va="center",
-                    transform=ax.get_xaxis_transform())
+        ax.set_yticklabels([code, "Chain"])
+        for bar, lab, x in zip(bars, labels, vals):
+            bar.set_width(x)
+            lab.set_position((x + top * 0.02, lab.get_position()[1]))
+            lab.set_text(fmt(x, m["unit"]))
+        has_t = m["target"] is not None
+        tline.set_visible(has_t)
+        ttext.set_visible(has_t)
+        if has_t:
+            tline.set_xdata([m["target"], m["target"]])
+            ttext.set_x(m["target"])
         ax.set_title(SHORT[m["key"]], fontsize=8, color=INK, loc="left")
-        ax.tick_params(axis="x", labelsize=6.5)
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
+    if not getattr(fig, "_laid_out", False):
+        fig.tight_layout()
+        fig._laid_out = True
+    fig.savefig(path, pil_kwargs={"compress_level": 1})     # fast; the note is zipped anyway
     return path
+
+
+def _trend_fig(n: int, weeks: tuple):
+    plt = _plt()
+    fig, axes = plt.subplots(1, n, figsize=(6.7, 2.0), dpi=150)
+    axes = list(axes) if n > 1 else [axes]
+    xs = list(range(len(weeks)))
+    labels = [f"{w:%d %b}" for w in weeks]
+    step = 2 if len(xs) > 4 else 1
+    parts = []
+    for ax in axes:
+        chain, = ax.plot(xs, [float("nan")] * len(xs), color=CHAIN, lw=1.2, label="Chain median")
+        mine, = ax.plot(xs, [float("nan")] * len(xs), color=OUTLET, lw=1.8, marker="o", ms=3)
+        target = ax.axhline(0, color=TARGET, ls="--", lw=1.1, label="Target")
+        ticks = xs[::-step][::-1]                       # always label the latest week
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([labels[i] for i in ticks], fontsize=6.5)
+        ax.set_xlim(-0.4, len(xs) - 0.6)
+        ax.tick_params(axis="y", labelsize=6.5)
+        ax.grid(axis="y", color="#EEEEEE", lw=0.6)
+        parts.append((ax, chain, mine, target))
+    return fig, parts
 
 
 def chart_trend(view: list[dict], weeks: list[dt.date], code: str, path: Path) -> Path | None:
     """Last 8 weeks: the branch (gaps where its file didn't count), the chain median and HQ's target."""
-    plt = _plt()
-    fig, axes = plt.subplots(1, len(view), figsize=(6.7, 2.0), dpi=150)
-    axes = axes if len(view) > 1 else [axes]
-    xs = list(range(len(weeks)))
-    labels = [f"{w:%d %b}" for w in weeks]
-    for ax, m in zip(axes, view):
-        ax.plot(xs, [c if c is not None else float("nan") for c in m["chain_series"]], color=CHAIN, lw=1.2,
-                ls="-", label="Chain median")
-        ys = [y if y is not None else float("nan") for y in m["series"]]
-        ax.plot(xs, ys, color=OUTLET, lw=1.8, marker="o", ms=3, label=code)
-        if m["target"] is not None:
-            ax.axhline(m["target"], color=TARGET, ls="--", lw=1.1, label="Target")
+    key = ("trend", len(view), tuple(weeks))
+    if key not in _FIGS:
+        _FIGS[key] = _trend_fig(len(view), tuple(weeks))
+    fig, parts = _FIGS[key]
+    nan = float("nan")
+    for (ax, chain, mine, target), m in zip(parts, view):
+        chain.set_ydata([c if c is not None else nan for c in m["chain_series"]])
+        mine.set_ydata([y if y is not None else nan for y in m["series"]])
+        mine.set_label(code)
+        has_t = m["target"] is not None
+        target.set_visible(has_t)
+        if has_t:
+            target.set_ydata([m["target"], m["target"]])
+        ys = [y for y in m["series"] + m["chain_series"] + ([m["target"]] if has_t else []) if y is not None]
+        if ys:
+            lo, hi = min(ys), max(ys)
+            pad = (hi - lo) * 0.15 or abs(hi) * 0.05 or 1
+            ax.set_ylim(lo - pad, hi + pad)
         ax.set_title(SHORT[m["key"]], fontsize=8, color=INK, loc="left")
-        ax.set_xticks(xs[::2] if len(xs) > 4 else xs)
-        ax.set_xticklabels(labels[::2] if len(xs) > 4 else labels, fontsize=6.5)
-        ax.tick_params(axis="y", labelsize=6.5)
-        ax.grid(axis="y", color="#EEEEEE", lw=0.6)
-    axes[0].legend(fontsize=6.5, frameon=False, loc="best")
-    fig.tight_layout()
-    fig.savefig(path)
-    plt.close(fig)
+    ax0, chain0, mine0, target0 = parts[0]
+    ax0.legend(handles=[mine0, chain0] + ([target0] if target0.get_visible() else []), fontsize=6.5,
+               frameon=False, loc="best")
+    if not getattr(fig, "_laid_out", False):
+        fig.tight_layout()
+        fig._laid_out = True
+    fig.savefig(path, pil_kwargs={"compress_level": 1})     # fast; the note is zipped anyway
     return path
 
 
