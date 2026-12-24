@@ -83,6 +83,8 @@ Examples of each are in [`examples/sample_output`](examples/sample_output). The 
 <img src="docs/img/deck_wastage.png" width="49%" alt="Flash deck: the ten outlets with the highest wastage">
 </p>
 
+![Issue viewer: KC34's held stock-take row in its own sheet, the opening quantity marked in red, with what to do and HQ's Accept and Reject](docs/img/app_issue_viewer.png)
+
 ![Follow-up tab: what to chase today, with the deadline, resend dates and repeat branches](docs/img/app_followup.png)
 
 ## Use it for your own organisation
