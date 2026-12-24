@@ -46,7 +46,7 @@ from openpyxl.styles import Font, PatternFill
 # Packaged as a Windows .exe (PyInstaller), the app lives next to its config.yaml and examples, which stay
 # outside the .exe so HQ can still edit the rules.
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 # HQ inputs besides the outlet files, recorded (with a content fingerprint) for every run
 HQ_INPUTS = ("item_master.xlsx", "outlet_master.xlsx", "recipes.xlsx", "POS_export_*.xlsx", "POS_items_*.xlsx",
              "targets.xlsx")
@@ -77,6 +77,25 @@ def file_sha256(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 16), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+_BUILD: dict = {}
+
+
+def build_hash() -> str:
+    """SHA-256 of the running .exe, recorded with every run so each report can be traced to the exact build
+    that produced it. This is traceability, not a security check: a tampered .exe could report any value.
+    To check a download is genuine, compute the hash yourself and compare it with SHA256SUMS.txt on the
+    release page (README: Verify your download)."""
+    if "hash" not in _BUILD:
+        if getattr(sys, "frozen", False):
+            try:
+                _BUILD["hash"] = file_sha256(Path(sys.executable))
+            except OSError as e:
+                _BUILD["hash"] = f"unreadable: {e}"
+        else:
+            _BUILD["hash"] = "not a packaged build (running from source)"
+    return _BUILD["hash"]
 
 
 def run_user() -> str:
@@ -740,8 +759,8 @@ class Validator:
         tick = progress or (lambda *a: None)
         self.started, t0 = dt.datetime.now(), time.perf_counter()
         self.run_id = f"{self.started:%Y%m%d-%H%M%S}"
-        log.info("Run %s | app v%s | settings %s (fingerprint %s) | run by %s", self.run_id, APP_VERSION,
-                 self.config_file, self.config_hash, self.user)
+        log.info("Run %s | app v%s | build %s | settings %s (fingerprint %s) | run by %s", self.run_id,
+                 APP_VERSION, build_hash(), self.config_file, self.config_hash, self.user)
         log.info("Week ending %s: reading %s", f"{self.week_end:%d %b %Y}", self.folder)
         self.discover()
         self.record_inputs()

@@ -359,7 +359,8 @@ def _audit_sheets(wb, v: Validator) -> None:
     """Run details (who, when, which app version and settings, every input with its fingerprint) and the
     Decisions log (every HQ decision read in this run and what happened to it)."""
     ws = wb.create_sheet("Run details")
-    meta = [("Run ID", v.run_id), ("App version", validate.APP_VERSION), ("Run by", v.user),
+    meta = [("Run ID", v.run_id), ("App version", validate.APP_VERSION),
+            ("App build (SHA-256)", validate.build_hash()), ("Run by", v.user),
             ("Started", f"{v.started:%d %b %Y %H:%M:%S}" if v.started else "-"),
             ("Duration (s)", round(v.duration, 1) if v.duration is not None else "-"),
             ("Week ending", f"{v.week_end:%d %b %Y}"), ("Input folder", str(v.folder)),

@@ -86,5 +86,35 @@ def test_window_runs_a_validation(tmp_path, monkeypatch):
         while a.busy and time.time() - t < 120:
             pump(0.2)
         assert sum(e.resolution == "Rejected by HQ" for e in a.validator.exceptions) == before + 1
+
+        # v1.2.0: open an outlet's issues from Outlet status; the viewer shows the row with the cell marked
+        monkeypatch.setattr(mb, "askyesno", lambda *x, **k: True)
+        held_e = next(e for e in a.validator.exceptions if e.severity == "Held for review" and e.row
+                      and not e.resolution and app.gui_logic.issue_view(a.validator, e).decidable)
+        a.tabs.select(1)
+        a.status_text.set(held_e.outlet)
+        pump(0.2)
+        a.status_tree.selection_set(a.status_tree.get_children()[0])
+        a.show_outlet_exceptions()
+        pump(0.5)
+        assert a.tabs.index("current") == 2 and a.iv_current is not None
+        assert all(e.outlet == held_e.outlet for e in a._ex_items.values())
+        a.select_issue((held_e.file, held_e.sheet, held_e.row, held_e.error))
+        pump(0.3)
+        e, iv = a.iv_current
+        assert e.row == held_e.row and iv.cell and str(a.iv_accept["state"]) == "normal"
+        assert any(w.cget("background") == app.MARK_CELL for w in a.iv_grid.winfo_children())
+        a.decide("Accept")                                            # Accept from the app
+        t = time.time()
+        while a.busy and time.time() - t < 120:
+            pump(0.2)
+        pump(0.3)
+        e, iv = a.iv_current
+        assert (e.file, e.row) == (held_e.file, held_e.row) and iv.decision == "Accept"
+        assert (out / "hq_decisions_log.csv").exists()
+        a.step_issue(1)
+        pump(0.2)
+        a.show_about()
+        pump(0.2)
     finally:
         a.destroy()

@@ -6,6 +6,11 @@
 #
 # "Run workflow" on the Actions tab builds the same zip without a Release (download it from the run page),
 # which is the way to test a build before publishing.
+#
+# Download security: the zip step also writes SHA256SUMS.txt (SHA-256 of the zip and of the .exe), which is
+# attached to the Release and added to its notes, so anyone can check their copy is byte-for-byte the one
+# built here. A build attestation (signed by GitHub, via Sigstore) records that this workflow built the files
+# from the tagged commit; check it with `gh attestation verify <file> -R an6821-kopi-co/branch-report-consolidator`.
 name: release
 
 on:
@@ -15,6 +20,8 @@ on:
 
 permissions:
   contents: write          # needed to attach the zip to the Release
+  id-token: write          # build attestation: lets the job prove its identity to GitHub's signing service
+  attestations: write      # build attestation: stores the signed record against the repository
 
 jobs:
   windows-app:
@@ -41,14 +48,26 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Self-test failed (exit code $($p.ExitCode))" }
       - name: Zip
         run: python packaging/build_app.py zip --version ${{ env.VERSION }}
-      - name: Attach to the Release
+      - name: Attest where the build came from (signed by GitHub)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/BranchReportConsolidator-*-windows.zip
+            dist/BranchReportConsolidator/BranchReportConsolidator.exe
+      - name: Attach to the Release, with the SHA-256 fingerprints in the notes
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/BranchReportConsolidator-*-windows.zip
+          files: |
+            dist/BranchReportConsolidator-*-windows.zip
+            dist/SHA256SUMS.txt
+          body_path: dist/release_hashes.md
+          append_body: true
       - name: Keep the test build
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: BranchReportConsolidator-test-build-windows
-          path: dist/BranchReportConsolidator-*-windows.zip
+          path: |
+            dist/BranchReportConsolidator-*-windows.zip
+            dist/SHA256SUMS.txt

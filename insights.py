@@ -444,7 +444,7 @@ def chart_week(view: list[dict], code: str, path: Path) -> Path | None:
         vals = [m["value"], m["chain"] or 0]
         top = max(vals + [m["target"] or 0]) * 1.3 or 1
         ax.set_xlim(0, top)
-        ax.set_yticklabels([code, "Chain"])
+        ax.set_yticklabels([code, "Chain median"])
         for bar, lab, x in zip(bars, labels, vals):
             bar.set_width(x)
             lab.set_position((x + top * 0.02, lab.get_position()[1]))
@@ -465,19 +465,17 @@ def chart_week(view: list[dict], code: str, path: Path) -> Path | None:
 
 def _trend_fig(n: int, weeks: tuple):
     plt = _plt()
-    fig, axes = plt.subplots(1, n, figsize=(6.7, 2.0), dpi=150)
+    fig, axes = plt.subplots(1, n, figsize=(6.7, 2.3), dpi=150)
     axes = list(axes) if n > 1 else [axes]
     xs = list(range(len(weeks)))
     labels = [f"{w:%d %b}" for w in weeks]
-    step = 2 if len(xs) > 4 else 1
     parts = []
     for ax in axes:
         chain, = ax.plot(xs, [float("nan")] * len(xs), color=CHAIN, lw=1.2, label="Chain median")
         mine, = ax.plot(xs, [float("nan")] * len(xs), color=OUTLET, lw=1.8, marker="o", ms=3)
         target = ax.axhline(0, color=TARGET, ls="--", lw=1.1, label="Target")
-        ticks = xs[::-step][::-1]                       # always label the latest week
-        ax.set_xticks(ticks)
-        ax.set_xticklabels([labels[i] for i in ticks], fontsize=6.5)
+        ax.set_xticks(xs)                               # every week dated, slanted so 8 dates fit
+        ax.set_xticklabels(labels, fontsize=6, rotation=45, ha="right", rotation_mode="anchor")
         ax.set_xlim(-0.4, len(xs) - 0.6)
         ax.tick_params(axis="y", labelsize=6.5)
         ax.grid(axis="y", color="#EEEEEE", lw=0.6)

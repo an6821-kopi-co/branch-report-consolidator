@@ -40,8 +40,9 @@ import validate
 APP_TITLE = f"Branch Report Consolidator v{validate.APP_VERSION}"
 EXAMPLES = [("Kopi & Co: café chain, 40 outlets (stock take and incidents)", "sample_input"),
             ("GreenBasket: mini-mart chain, 24 stores (wastage and hours)", "minimart_input")]
-STATUS_COLOURS = {"OK": "#e5f4e4", "Provisional": "#f9eeda", "Blocking": "#fbebeb"}
-SEVERITY_COLOURS = {"Blocking": "#fbebeb", "Held for review": "#f9eeda", "Warning": "#fffbe6"}
+STATUS_COLOURS = {"OK": "#d9f0d6", "Provisional": "#fbe3b8", "Blocking": "#f6c9c4"}
+SEVERITY_COLOURS = {"Blocking": "#f6c9c4", "Held for review": "#fbe3b8", "Warning": "#fff3c4"}
+MARK_CELL, MARK_ROW = "#e8574a", "#fdf0d5"         # the issue viewer: the bad cell, and the rest of its row
 
 
 class QueueLogHandler(logging.Handler):
@@ -64,11 +65,30 @@ def open_path(path: Path) -> None:
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
+def open_at_cell(path: Path, sheet: str | None, cell: str | None) -> None:
+    """Open a workbook in Excel on the given sheet and cell (Windows, through Excel's own automation, which
+    pywin32 already provides for Outlook). Anywhere else, or if that fails, just open the file."""
+    if sys.platform.startswith("win") and sheet:
+        try:
+            import win32com.client
+            xl = win32com.client.Dispatch("Excel.Application")
+            xl.Visible = True
+            wb = xl.Workbooks.Open(str(Path(path).resolve()), ReadOnly=True)   # look, don't change
+            ws = wb.Worksheets(sheet)
+            ws.Activate()
+            if cell:
+                ws.Range(cell).Select()
+            return
+        except Exception:
+            logging.getLogger("kopi").info("Excel automation unavailable; opening %s normally", Path(path).name)
+    open_path(path)
+
+
 class App(tk.Tk):
     def __init__(self, folder: Path | None = None):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1180x760")
+        self.geometry("1180x800")
         self.minsize(980, 620)
         self.q: queue.Queue = queue.Queue()
         self.busy = False
@@ -124,6 +144,7 @@ class App(tk.Tk):
         ex["menu"] = menu
         ex.grid(row=0, column=4, sticky="e", padx=4)
         ttk.Button(top, text="Make blank template...", command=self.make_template).grid(row=0, column=5, sticky="e")
+        ttk.Button(top, text="About / verify", command=self.show_about).grid(row=0, column=6, sticky="e", padx=(4, 0))
 
         ttk.Label(top, text="Input folder").grid(row=1, column=0, sticky="w", pady=(8, 2))
         ttk.Entry(top, textvariable=self.folder, width=70).grid(row=1, column=1, columnspan=3, sticky="we", pady=(8, 2))
@@ -165,6 +186,8 @@ class App(tk.Tk):
         self.progress = ttk.Progressbar(prog, mode="determinate")
         self.progress.pack(fill="x")
 
+        # status line first, at the bottom, so a small screen squeezes the tabs rather than hiding it
+        ttk.Label(self, textvariable=self.status, relief="sunken", anchor="w", padding=(8, 3)).pack(side="bottom", fill="x")
         self.tabs = ttk.Notebook(self, padding=(12, 6))
         self.tabs.pack(fill="both", expand=True)
         self._build_summary()
@@ -174,8 +197,6 @@ class App(tk.Tk):
         self._build_patterns()
         self._build_settings()
         self._build_log()
-
-        ttk.Label(self, textvariable=self.status, relief="sunken", anchor="w", padding=(8, 3)).pack(fill="x")
 
     def _build_summary(self):
         f = ttk.Frame(self.tabs, padding=12)
@@ -223,9 +244,24 @@ class App(tk.Tk):
                            width=12, state="readonly")
         box.pack(side="left", padx=6)
         box.bind("<<ComboboxSelected>>", lambda e: self.fill_status())
-        ttk.Label(bar, text="Double-click an outlet to see its exceptions.", foreground="#666").pack(side="left", padx=12)
+        ttk.Label(bar, text="Find").pack(side="left", padx=(8, 0))
+        self.status_text = tk.StringVar()
+        ttk.Entry(bar, textvariable=self.status_text, width=12).pack(side="left", padx=4)
+        self.status_text.trace_add("write", lambda *a: self.fill_status())
+        ttk.Button(bar, text="View this outlet's issues", command=self.show_outlet_exceptions
+                   ).pack(side="left", padx=8)
+        ttk.Label(bar, text="or double-click an outlet (Enter works too).", foreground="#666").pack(side="left")
+        legend = ttk.Frame(f)
+        legend.pack(fill="x", pady=(0, 6))
+        for st, meaning in (("OK", "counted, nothing to fix"),
+                            ("Provisional", "counted, but held rows wait for an HQ decision"),
+                            ("Blocking", "left out until the outlet sends a corrected file")):
+            tk.Label(legend, text=f"  {st}  ", background=STATUS_COLOURS[st], font=("Segoe UI", 9, "bold")
+                     ).pack(side="left")
+            ttk.Label(legend, text=meaning, foreground="#444").pack(side="left", padx=(4, 16))
         self.status_tree = self._tree(f, ["Outlet"], [80])
         self.status_tree.bind("<Double-1>", self.show_outlet_exceptions)
+        self.status_tree.bind("<Return>", self.show_outlet_exceptions)
 
     def _build_exceptions(self):
         f = ttk.Frame(self.tabs, padding=8)
@@ -247,10 +283,201 @@ class App(tk.Tk):
         ttk.Button(bar, text="Clear filters", command=self.clear_filters).pack(side="left", padx=8)
         self.ex_count = ttk.Label(bar, text="", foreground="#666")
         self.ex_count.pack(side="right")
-        cols = ["Outlet", "Sheet", "Row", "#", "Error", "Severity", "Escalate to", "Detail"]
-        self.ex_tree = self._tree(f, cols, [60, 100, 45, 35, 290, 110, 110, 460])
+        cols = ["Outlet", "Sheet", "Row", "#", "Error", "Severity", "HQ decision", "Detail"]
+        panes = ttk.PanedWindow(f, orient="vertical")
+        panes.pack(fill="both", expand=True)
+        top_part = ttk.Frame(panes)
+        panes.add(top_part, weight=1)
+        self.ex_tree = self._tree(top_part, cols, [60, 100, 45, 35, 260, 110, 120, 430])
+        self.ex_tree.configure(height=6)
         for sev, colour in SEVERITY_COLOURS.items():
             self.ex_tree.tag_configure(sev, background=colour)
+        self.ex_tree.bind("<<TreeviewSelect>>", lambda e: self.show_issue())
+        self.ex_tree.bind("<Return>", lambda e: self.open_issue_in_excel())
+        self._ex_items: dict = {}
+        viewer = ttk.Frame(panes, padding=(0, 6, 0, 0))
+        panes.add(viewer, weight=0)
+        self._build_viewer(viewer)
+
+    # ---------- issue viewer ----------
+    def _build_viewer(self, f):
+        """Below the exceptions list: the selected issue in the outlet's own sheet, the bad cell marked, what
+        to do about it, and (for a held row) HQ's Accept / Reject. Read-only: the outlet's file is never changed."""
+        head = ttk.Frame(f)
+        head.pack(fill="x")
+        self.iv_title = ttk.Label(head, text="Select an issue above to see it in the outlet's file (arrow keys move).",
+                                  font=("Segoe UI", 10, "bold"))
+        self.iv_title.pack(side="left")
+        ttk.Button(head, text="Next issue  \u25b6", command=lambda: self.step_issue(1)).pack(side="right")
+        ttk.Button(head, text="\u25c0  Previous issue", command=lambda: self.step_issue(-1)).pack(side="right", padx=4)
+        self.iv_excel = ttk.Button(head, text="Open in Excel at this cell", state="disabled",
+                                   command=self.open_issue_in_excel)
+        self.iv_excel.pack(side="right", padx=8)
+        line = ttk.Frame(f)
+        line.pack(fill="x", pady=(4, 0))
+        self.iv_rule = tk.Label(line, text="", anchor="w", font=("Segoe UI", 9, "bold"), padx=6, pady=2)
+        self.iv_rule.pack(side="left")
+        self.iv_detail = ttk.Label(line, text="", wraplength=760, justify="left")
+        self.iv_detail.pack(side="left", padx=8)
+        self.iv_fix = ttk.Label(f, text="", wraplength=1100, justify="left", foreground="#1f4e79")
+        self.iv_fix.pack(fill="x", pady=(2, 4))
+
+        grid_box = ttk.Frame(f, relief="solid", borderwidth=1)
+        grid_box.pack(fill="both", expand=True)
+        self.iv_canvas = tk.Canvas(grid_box, height=140, background="white", highlightthickness=0)
+        ys = ttk.Scrollbar(grid_box, orient="vertical", command=self.iv_canvas.yview)
+        xs = ttk.Scrollbar(grid_box, orient="horizontal", command=self.iv_canvas.xview)
+        self.iv_canvas.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        self.iv_canvas.grid(row=0, column=0, sticky="nsew")
+        ys.grid(row=0, column=1, sticky="ns")
+        xs.grid(row=1, column=0, sticky="ew")
+        grid_box.rowconfigure(0, weight=1)
+        grid_box.columnconfigure(0, weight=1)
+        self.iv_grid = tk.Frame(self.iv_canvas, background="white")
+        self.iv_canvas.create_window(0, 0, window=self.iv_grid, anchor="nw")
+        self.iv_grid.bind("<Configure>", lambda e: self.iv_canvas.configure(scrollregion=self.iv_canvas.bbox("all")))
+
+        act = ttk.Frame(f)
+        act.pack(fill="x", pady=(6, 0))
+        ttk.Label(act, text="HQ decision on this held row:").pack(side="left")
+        self.iv_accept = ttk.Button(act, text="Accept (count it as entered)", state="disabled",
+                                    command=lambda: self.decide("Accept"))
+        self.iv_accept.pack(side="left", padx=4)
+        self.iv_reject = ttk.Button(act, text="Reject (leave it out)", state="disabled",
+                                    command=lambda: self.decide("Reject"))
+        self.iv_reject.pack(side="left", padx=4)
+        self.iv_clear = ttk.Button(act, text="Clear decision", state="disabled", command=lambda: self.decide(""))
+        self.iv_clear.pack(side="left", padx=4)
+        self.iv_state = ttk.Label(act, text="", foreground="#555", wraplength=620, justify="left")
+        self.iv_state.pack(side="left", padx=10)
+        self.iv_current = None
+
+    def selected_issue(self):
+        sel = self.ex_tree.selection()
+        return self._ex_items.get(sel[0]) if sel else None
+
+    def show_issue(self):
+        e = self.selected_issue()
+        self.iv_current = None
+        for w in self.iv_grid.winfo_children():
+            w.destroy()
+        for b in (self.iv_accept, self.iv_reject, self.iv_clear, self.iv_excel):
+            b.configure(state="disabled")
+        if e is None or not self.validator:
+            self.iv_title.configure(text="Select an issue above to see it in the outlet's file (arrow keys move).")
+            for w in (self.iv_rule, self.iv_detail, self.iv_fix, self.iv_state):
+                w.configure(text="")
+            self.iv_rule.configure(background=self.cget("background"))
+            return
+        iv = gui_logic.issue_view(self.validator, e, context=2)
+        self.iv_current = (e, iv)
+        self.iv_title.configure(text=iv.title)
+        self.iv_rule.configure(text=iv.rule, background=SEVERITY_COLOURS.get(e.severity, "#eeeeee"))
+        self.iv_detail.configure(text=f"Found: {iv.detail}")
+        self.iv_fix.configure(text=f"What to do: {iv.fix}" if iv.fix else "")
+        if iv.header:
+            self._draw_grid(iv)
+        else:
+            tk.Label(self.iv_grid, background="white", foreground="#555", justify="left", padx=8, pady=8,
+                     text=("This issue is about the whole file, not one cell, so there is no row to show."
+                           if e.row is None else "The row couldn't be read from the file (see the Log tab).")
+                     ).grid(row=0, column=0, sticky="w")
+        if iv.rows or e.file:
+            self.iv_excel.configure(state="normal" if _file_path(self.validator, e) else "disabled")
+        if iv.decidable and not self.busy:
+            self.iv_accept.configure(state="normal")
+            self.iv_reject.configure(state="normal")
+            self.iv_clear.configure(state="normal" if iv.decision else "disabled")
+        state = iv.why_not
+        if iv.decidable:
+            state = (f"Decision: {iv.decision}" if iv.decision else "No decision yet") + " (logged under your login)"
+        self.iv_state.configure(text=state)
+
+    def _draw_grid(self, iv):
+        """A small read-only copy of the sheet around the problem row: Excel row numbers and column letters,
+        the problem row shaded and the cell(s) the rule is about in red."""
+        g = self.iv_grid
+        font, bold = ("Segoe UI", 9), ("Segoe UI", 9, "bold")
+        cell = dict(borderwidth=1, relief="solid", padx=6, pady=2, anchor="w", font=font)
+        tk.Label(g, text="", background="#e8e8e8", **cell).grid(row=0, column=0, sticky="nsew")
+        for j, h in enumerate(iv.header):
+            hot = j in iv.problem_cols
+            tk.Label(g, text=f"{gui_logic._col_letter(j)}  {h}", background="#f4b6b0" if hot else "#e8e8e8",
+                     **{**cell, "font": bold}).grid(row=0, column=j + 1, sticky="nsew")
+        for i, (excel_row, vals) in enumerate(iv.rows, 1):
+            target = excel_row == iv.target_row
+            tk.Label(g, text=str(excel_row), background="#e8e8e8", **{**cell, "font": bold if target else font}
+                     ).grid(row=i, column=0, sticky="nsew")
+            for j, val in enumerate(vals + [""] * (len(iv.header) - len(vals))):
+                bg, fg, fnt = "white", "#222", font
+                if target:
+                    bg, fnt = MARK_ROW, bold
+                    if j in iv.problem_cols:
+                        bg, fg = MARK_CELL, "white"
+                        val = val if val != "" else "(blank)"
+                tk.Label(g, text=val, background=bg, foreground=fg, **{**cell, "font": fnt}
+                         ).grid(row=i, column=j + 1, sticky="nsew")
+        self.iv_canvas.yview_moveto(0)                     # header and problem row in view
+
+    def step_issue(self, step: int):
+        items = self.ex_tree.get_children()
+        if not items:
+            return
+        sel = self.ex_tree.selection()
+        i = items.index(sel[0]) + step if sel else 0
+        i = max(0, min(len(items) - 1, i))
+        self.ex_tree.selection_set(items[i])
+        self.ex_tree.focus(items[i])
+        self.ex_tree.see(items[i])
+
+    def open_issue_in_excel(self):
+        if not self.iv_current:
+            return
+        e, iv = self.iv_current
+        path = _file_path(self.validator, e)
+        if path is None:
+            return
+        try:
+            open_at_cell(path, iv.sheet if iv.header else None, iv.cell)
+        except Exception as ex:
+            messagebox.showerror("Couldn't open", f"{path}\n{ex}")
+
+    def decide(self, decision: str):
+        """Accept / Reject / clear from the viewer: HQ confirms, then the app records it, re-validates and
+        rebuilds the consolidated workbook, so the totals and the audit trail move together."""
+        if self.busy or not self.iv_current:
+            return
+        e, iv = self.iv_current
+        what = {"Accept": "ACCEPT this row: it will be counted in the totals exactly as the outlet entered it",
+                "Reject": "REJECT this row: it will be left out of the totals",
+                "": "CLEAR the decision on this row: it goes back to held for review"}[decision]
+        if not messagebox.askyesno("Confirm HQ decision", (
+                f"{iv.title}\n{iv.rule}\n{iv.detail}\n\n{what}.\n\n"
+                f"Recorded under your login ({validate.run_user()}) in the consolidated workbook's Decisions log "
+                "and in hq_decisions_log.csv. If the outlet later changes this row, the decision is ignored.\n\n"
+                "Go ahead?")):
+            return
+        key = (e.file, e.sheet, e.row, e.error)
+        v, out_dir = self.validator, Path(self.out_dir.get())
+        self._set_busy(True, "Recording the decision and validating again...")
+
+        def work():
+            try:
+                v2, path, wb = gui_logic.record_decision(
+                    v, out_dir, e, decision, lambda d, n, msg: self.q.put(("progress", d, n, msg)))
+                try:
+                    fu = gui_logic.follow_up(v2, Path(self.folder.get()), out_dir)
+                except Exception:
+                    logging.getLogger("kopi").error("Follow-up tracker failed:\n%s", traceback.format_exc())
+                    fu = None
+                self.q.put(("decided", v2, path, fu, key, decision))
+            except PermissionError as ex:
+                self.q.put(("refused", str(ex)))
+            except Exception as ex:
+                logging.getLogger("kopi").error("HQ decision failed:\n%s", traceback.format_exc())
+                self.q.put(("failed", f"{type(ex).__name__}: {ex}"))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _build_followup(self):
         f = ttk.Frame(self.tabs, padding=8)
@@ -594,6 +821,12 @@ class App(tk.Tk):
         for b in getattr(self, "out_btns", {}).values():
             b.configure(state="disabled" if busy or not self.validator else "normal")
         self.configure(cursor="watch" if busy else "")
+        if busy:
+            for b in (getattr(self, n, None) for n in ("iv_accept", "iv_reject", "iv_clear")):
+                if b is not None:
+                    b.configure(state="disabled")
+        elif getattr(self, "iv_current", None):
+            self.show_issue()                                # re-enables Accept / Reject where they apply
         if msg:
             self.status.set(msg)
         if busy:
@@ -615,6 +848,21 @@ class App(tk.Tk):
                     self._show_results(msg[1], msg[2])
                     self.fill_followup(msg[3])
                     self.fill_patterns(msg[1])
+                elif kind == "decided":
+                    _, v2, path, fu, key, decision = msg
+                    self._show_results(v2, path, keep_filters=True)
+                    self.fill_followup(fu)
+                    self.fill_patterns(v2)
+                    self.select_issue(key)
+                    e = next((x for x in v2.exceptions if (x.file, x.sheet, x.row, x.error) == key), None)
+                    outcome = (e.resolution if e and e.resolution else
+                               ("Decision cleared" if not decision else "Decision recorded"))
+                    self.status.set(f"{key[0]} {key[1]} row {key[2]}: {outcome}. Totals, the workbook and the "
+                                    "Decisions log are updated.")
+                elif kind == "refused":
+                    self._set_busy(False, "Decision not recorded: a file is open in Excel.")
+                    messagebox.showwarning("Close the file first", msg[1])
+                    self.show_issue()
                 elif kind == "confirm_email":
                     _, drafts, sendable = msg
                     review = len(drafts) - len(sendable)
@@ -673,7 +921,7 @@ class App(tk.Tk):
             pass
         self.after(100, self._poll)
 
-    def _show_results(self, v, path):
+    def _show_results(self, v, path, keep_filters: bool = False):
         self.validator, self.report = v, path
         self._set_busy(False)
         decided = sum(bool(e.resolution) for e in v.exceptions)
@@ -710,7 +958,10 @@ class App(tk.Tk):
         self._box_error.configure(values=["All"] + [f"{n} - {names.get(n, '')}" for n in present])
         self._box_severity.configure(values=["All", "Blocking", "Held for review", "Warning"])
         self._box_outlet.configure(values=["All"] + sorted({e.outlet for e in v.exceptions}))
-        self.clear_filters()
+        if keep_filters:
+            self.fill_exceptions()
+        else:
+            self.clear_filters()
         self.status.set(f"Week ending {v.week_end:%d %b %Y}: {s['files']} files, {len(v.exceptions)} exceptions, "
                         f"{st['Blocking']} blocking. Report: {path.name}")
 
@@ -728,13 +979,16 @@ class App(tk.Tk):
         tree.delete(*tree.get_children())
         for s, colour in STATUS_COLOURS.items():
             tree.tag_configure(s, background=colour)
-        want = self.status_filter.get()
+        want, text = self.status_filter.get(), self.status_text.get().strip().lower()
         for r in rows:
             ordered = [r[1], r[2]] + r[3:] + [r[0]]
+            if text and text not in " ".join(map(str, ordered)).lower():
+                continue
             if want in ("All", r[2]):
                 tree.insert("", "end", values=["" if x is None else x for x in ordered], tags=(r[2],))
 
     def show_outlet_exceptions(self, _event=None):
+        """Outlet status -> Exceptions tab, filtered to that outlet, with its first issue open in the viewer."""
         sel = self.status_tree.selection()
         if not sel:
             return
@@ -743,6 +997,22 @@ class App(tk.Tk):
         self.ex_outlet.set(outlet)
         self.fill_exceptions()
         self.tabs.select(2)
+        items = self.ex_tree.get_children()
+        if items:
+            self.ex_tree.selection_set(items[0])
+            self.ex_tree.focus(items[0])
+            self.ex_tree.focus_set()
+        else:
+            self.status.set(f"{outlet}: nothing to fix this week.")
+
+    def select_issue(self, key):
+        for iid, e in self._ex_items.items():
+            if (e.file, e.sheet, e.row, e.error) == key and self.ex_tree.exists(iid):
+                self.ex_tree.selection_set(iid)
+                self.ex_tree.focus(iid)
+                self.ex_tree.see(iid)
+                return
+        self.show_issue()
 
     def clear_filters(self):
         self.ex_sev.set("All"); self.ex_err.set("All"); self.ex_outlet.set("All"); self.ex_text.set("")
@@ -756,22 +1026,27 @@ class App(tk.Tk):
         escal = {int(k): v for k, v in (cfg.get("escalate_to") or {}).items()}
         tree = self.ex_tree
         tree.delete(*tree.get_children())
+        self._ex_items = {}
         sev, err, outlet, text = self.ex_sev.get(), self.ex_err.get(), self.ex_outlet.get(), self.ex_text.get().lower()
         shown = 0
-        for e in sorted(self.validator.exceptions, key=lambda e: (e.outlet, e.error, e.row or 0)):
+        for n, e in enumerate(sorted(self.validator.exceptions, key=lambda e: (e.outlet, e.error, e.row or 0))):
             if sev != "All" and e.severity != sev:
                 continue
             if err != "All" and e.error != int(err.split(" - ")[0]):
                 continue
             if outlet != "All" and e.outlet != outlet:
                 continue
+            decision = e.resolution or gui_logic.current_decision(self.validator, e)
             values = [e.outlet, e.sheet, e.row or "", e.error, names.get(e.error, ""), e.severity,
-                      escal.get(e.error, ""), e.detail]
+                      decision, e.detail + (f"  (escalate to {escal[e.error]})" if e.error in escal else "")]
             if text and text not in " ".join(map(str, values)).lower():
                 continue
-            tree.insert("", "end", values=values, tags=(e.severity,))
+            iid = f"ex{n}"
+            tree.insert("", "end", iid=iid, values=values, tags=(e.severity,))
+            self._ex_items[iid] = e
             shown += 1
         self.ex_count.configure(text=f"{shown} of {len(self.validator.exceptions)} shown")
+        self.show_issue()
 
     @staticmethod
     def _sort(tree, col, reverse):
@@ -862,6 +1137,43 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- helpers ----------
+    def show_about(self):
+        """Version, this build's SHA-256 and how to check a download. Reporting its own hash is traceability
+        (which build made a report), not proof of authenticity: that check is done outside the app."""
+        h = validate.build_hash()
+        win = tk.Toplevel(self)
+        win.title("About and verifying your copy")
+        win.transient(self)
+        win.resizable(False, False)
+        f = ttk.Frame(win, padding=14)
+        f.pack(fill="both")
+        ttk.Label(f, text=APP_TITLE, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(f, text=f"Running from: {sys.executable if getattr(sys, 'frozen', False) else validate.HERE}",
+                  foreground="#555").pack(anchor="w", pady=(4, 8))
+        ttk.Label(f, text="This build's SHA-256 (recorded in every run's log and on the workbook's Run details sheet):"
+                  ).pack(anchor="w")
+        box = ttk.Entry(f, width=72)
+        box.insert(0, h)
+        box.configure(state="readonly")
+        box.pack(anchor="w", fill="x", pady=(2, 8))
+        ttk.Label(f, wraplength=560, justify="left", text=(
+            "To check your download is genuine, don't rely on this window: a tampered copy could show any value. "
+            "Instead, in PowerShell in the app's folder run\n\n"
+            "    Get-FileHash .\\BranchReportConsolidator.exe\n\n"
+            "and compare the result with the BranchReportConsolidator.exe line in SHA256SUMS.txt on the "
+            "release page. GitHub also signs each release build (a build attestation): "
+            "gh attestation verify <file> -R an6821-kopi-co/branch-report-consolidator proves it was built "
+            "from the published source by the project's release workflow.")).pack(anchor="w")
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(12, 0))
+
+        def copy():
+            self.clipboard_clear()
+            self.clipboard_append(h)
+            self.status.set("Build SHA-256 copied.")
+        ttk.Button(b, text="Copy SHA-256", command=copy).pack(side="left")
+        ttk.Button(b, text="Close", command=win.destroy).pack(side="right")
+
     def open_report(self):
         if self.report and self.report.exists():
             self._open(self.report)
@@ -887,6 +1199,11 @@ class App(tk.Tk):
             return
         logging.getLogger("kopi").removeHandler(self.log_handler)
         self.destroy()
+
+
+def _file_path(v, e) -> Path | None:
+    f = next((f for f in v.files if f.path.name == e.file), None)
+    return f.path if f and f.path.exists() else None
 
 
 class GeneratorDialog(tk.Toplevel):

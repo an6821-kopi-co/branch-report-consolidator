@@ -3,6 +3,7 @@ packaging/build_app.py - turn the project into a double-click app for people wit
 
     python packaging/build_app.py build --version v1.0.0     # PyInstaller -> dist/BranchReportConsolidator/
     python packaging/build_app.py zip   --version v1.0.0     # -> dist/BranchReportConsolidator-v1.0.0-windows.zip
+                                                              #    + dist/SHA256SUMS.txt (zip and .exe)
 
 GitHub Actions runs both on a Windows machine when a Release is published (.github/workflows/release.yml),
 checks the packaged app with --selftest in between, and attaches the zip to the Release.
@@ -14,6 +15,7 @@ files next to it, so HQ can still open and edit config.yaml: the app looks for t
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import os
 import platform
@@ -39,8 +41,24 @@ README_TXT = """Branch Report Consolidator {version}
 Keep the files in this folder together: config.yaml holds the rules, setups/ the mini-mart rules,
 examples/ the example data. The app writes its log to the logs folder here.
 
+Check that your copy is genuine (it takes a minute; see "Verify your download" in the README):
+   In PowerShell, in this folder:   Get-FileHash .\\{exe}
+   The result must match the {exe} line in SHA256SUMS.txt on the release page:
+   https://github.com/an6821-kopi-co/branch-report-consolidator/releases/tag/{version}
+   This build's SHA-256: {exe_hash}
+   (Matching this line only proves the file matches this README. Compare with the release page, which
+   GitHub serves, to know nobody has swapped both.)
+
 Source code, tests and documentation: https://github.com/an6821-kopi-co/branch-report-consolidator
 """
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def build(version: str) -> None:
@@ -70,7 +88,8 @@ def build(version: str) -> None:
         if (ROOT / doc).exists():
             shutil.copy(ROOT / doc, APP_DIR / doc)
     exe = NAME + (".exe" if sys.platform.startswith("win") else "")
-    (APP_DIR / "README.txt").write_text(README_TXT.format(version=version, exe=exe), encoding="utf-8")
+    (APP_DIR / "README.txt").write_text(README_TXT.format(version=version, exe=exe, exe_hash=sha256(APP_DIR / exe)),
+                                        encoding="utf-8")
     print(f"Built {APP_DIR / exe}")
 
 
@@ -83,9 +102,29 @@ def make_zip(version: str) -> Path:
             p.unlink()
     plat = {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}[platform.system()]
     base = DIST / f"{NAME}-{version}-{plat}"
-    path = shutil.make_archive(str(base), "zip", root_dir=DIST, base_dir=NAME)
+    path = Path(shutil.make_archive(str(base), "zip", root_dir=DIST, base_dir=NAME))
     print(f"Zipped {path}")
-    return Path(path)
+    write_checksums(path, version)
+    return path
+
+
+def write_checksums(zip_path: Path, version: str) -> Path:
+    """SHA256SUMS.txt (the sha256sum format, so `sha256sum -c` works) for the zip and the .exe inside it, plus
+    the same lines as Markdown for the release notes. Both are published with the Release."""
+    exe = next(p for p in APP_DIR.iterdir() if p.is_file() and p.name.startswith(NAME) and p.suffix in (".exe", ""))
+    lines = [(sha256(zip_path), zip_path.name), (sha256(exe), exe.name)]
+    out = DIST / "SHA256SUMS.txt"
+    out.write_text("".join(f"{h}  {n}\n" for h, n in lines), encoding="utf-8")
+    (DIST / "release_hashes.md").write_text(
+        "\n\n### Verify your download\n\nSHA-256 fingerprints of this release (also in SHA256SUMS.txt):\n\n"
+        "| File | SHA-256 |\n|---|---|\n" + "".join(f"| {n} | `{h}` |\n" for h, n in lines) +
+        f"\nIn PowerShell: `Get-FileHash .\\{exe.name}` (or `Get-FileHash .\\{zip_path.name}`), and compare with the "
+        "table. The build is also signed by GitHub with a build attestation, which proves it was built by this "
+        "repository's release workflow from the tagged commit: `gh attestation verify "
+        f"{zip_path.name} -R an6821-kopi-co/branch-report-consolidator`.\n", encoding="utf-8")
+    for h, n in lines:
+        print(f"SHA-256 {h}  {n}")
+    return out
 
 
 if __name__ == "__main__":

@@ -2,6 +2,17 @@
 
 What changed in each version of the Branch Report Consolidator. Newest first.
 
+## v1.2.0 - December 2026
+
+Download security and an easier way to review mistakes, from the W05 demo feedback. No change to any rule or threshold.
+
+- **Verify your download.** Every release now publishes `SHA256SUMS.txt` (SHA-256 of the zip and of the `.exe`) and lists the same fingerprints in its notes; README.txt inside the zip repeats the check. Each build also carries a **build attestation** signed by GitHub, recording that this repository's release workflow built it from the tagged commit (`gh attestation verify`). The README explains what a hash proves and what it doesn't.
+- **Which build made a report.** The app records its own SHA-256 at the start of every run's log and on the workbook's **Run details** sheet; **About / verify** shows it with the steps to check a copy. This is for traceability, not a security check.
+- **See each mistake inside the app.** A new issue viewer under the Exceptions list shows the outlet's own sheet around the problem row, with the bad cell marked, the rule, what was found and what to do. Previous / Next (or arrow keys) step through issues; **Open in Excel at this cell** jumps to it. Read-only: the outlet's file is never changed.
+- **Accept or Reject held rows from the app.** HQ confirms each decision; the app stores it in the consolidated workbook (the same column as deciding in Excel), validates again and rebuilds the workbook. Each one is logged with who, when and the row's fingerprint in `hq_decisions_log.csv`. It refuses, recording nothing, while the workbook is open in Excel. **Clear decision** undoes it.
+- **Outlet status:** Find box, a colour legend, clearer status colours, and double-click or Enter opens the outlet's first issue in the viewer.
+- **Branch notes:** the 8-week trend chart dates every week, and the at-a-glance chart says "Chain median" rather than "Chain".
+
 ## v1.1.0 - 9 December 2026
 
 Performance feedback for every branch, targets set by HQ, and automatic emails to clean branches. No change to any rule or threshold.

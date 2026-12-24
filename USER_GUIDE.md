@@ -4,7 +4,7 @@ For the HQ analyst who runs the weekly consolidation. It takes about five minute
 
 ## 1. Install (once)
 
-**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.1.0-windows.zip` (not "Source code"). Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
+**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.2.0-windows.zip` (not "Source code"). To check it is genuine, see *Verify your download* in the README. Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
 
 **From the code (Windows, Mac or Linux):**
 
@@ -53,7 +53,7 @@ No real data yet? The app opens on a built-in example week, and **Generate sampl
 
 **Summary** shows how many outlets sent a file and how many are OK, provisional or blocking, plus the chain's wastage and productivity.
 
-**Outlet status** lists every file, coloured by status. Double-click an outlet to see its exceptions.
+**Outlet status** lists every file, coloured by status (the legend above the list says what each colour means). Type in **Find** to narrow the list to an outlet. Double-click an outlet, select it and press Enter, or press **View this outlet's issues** to open its exceptions with the first one shown in the issue viewer.
 
 | Status | Meaning | What happens to its figures |
 | --- | --- | --- |
@@ -63,6 +63,15 @@ No real data yet? The app opens on a built-in example week, and **Generate sampl
 | Missing | No file received | Left out |
 
 **Exceptions** lists every problem found. Filter by severity, error, outlet or any text.
+
+**The issue viewer** (below the list) shows the selected problem inside the app, so you don't have to find and open the outlet's file:
+
+- the rule broken, what the app found and what the outlet must do;
+- a read-only copy of the outlet's sheet around the problem row, with Excel row numbers and column letters, the row shaded and the cell(s) the rule is about in red;
+- **Previous issue / Next issue** (or the arrow keys) to step through the list;
+- **Open in Excel at this cell**, for when you want the whole file (on Windows it opens read-only on that sheet and cell).
+
+File-level problems (wrong week, old template, missing file) have no cell to show; the viewer says what to do instead. The viewer only reads the outlet's file; it never changes it.
 
 | Severity | Meaning |
 | --- | --- |
@@ -82,6 +91,10 @@ Press **Build all three**, or one button at a time. Everything goes to the **Rep
 | `exceptions_<date>.xlsx` | Keep a plain list of every exception |
 
 ## 6. Decide on held rows
+
+**In the app (quickest).** Select a held row on the **Exceptions** tab. Under the viewer, press **Accept (count it as entered)** or **Reject (leave it out)**, and confirm. The app records the decision in this week's consolidated workbook (the same HQ decision column described below), validates again and rebuilds the workbook, so the totals, colours and Decisions log update straight away. **Clear decision** undoes it. Every decision made in the app is also written to `hq_decisions_log.csv` in the reports folder: when, by whom (your Windows login), which file, sheet and row, the decision and the one before it, and the row's values fingerprint. If the workbook or exceptions report is open in Excel, the app refuses and records nothing; close it and try again. Only held rows in files that are consolidated take a decision; blocking files must be resent by the outlet.
+
+**In Excel.**
 
 1. Open `consolidated_<date>.xlsx`. On a data sheet (Wastage, Manpower, Stock take or Incidents), filter **Status** to **Held for review**. Or start from the **Exceptions** sheet and click **Go to** to jump to a row.
 2. In **HQ decision**, choose:
@@ -176,4 +189,6 @@ Each run leaves a record, so any figure can be traced back to the files and rule
 
 - **The log** (`logs/app_<date>.log` in the app's folder, and the **Log** tab) starts every run with its run ID, the app version, the settings file used and its fingerprint, and who ran it. It then lists the input files (with a combined fingerprint), one line per outlet with its status and the rule numbers it broke, every HQ decision read and what happened to it, and how long the run took. Saving thresholds or deadline settings logs each value changed (old → new) and who changed it.
 - **The consolidated workbook** repeats this: **Read me** shows the run ID and settings used; **Run details** lists every input file with its size, time and SHA-256 fingerprint; **Decisions log** lists every HQ decision read in that run (applied, ignored because the outlet changed the row, or not applicable).
+- **HQ decisions made in the app** are also listed in `hq_decisions_log.csv` (reports folder), one line per click: when, who, the row, the decision, the previous decision and the row's fingerprint.
+- **Which build ran:** the log and **Run details** record the app's own SHA-256 (**About / verify** shows it). This traces a report to the exact build. To check a download is genuine, follow *Verify your download* in the README.
 - **The previous workbook** is kept as `consolidated_<date>.prev.xlsx` each time it is rebuilt, and the previous settings as `config.yaml.bak` each time they are saved.

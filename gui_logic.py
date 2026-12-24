@@ -7,12 +7,17 @@ Kept apart from app.py so it can be unit-tested without a screen (tests/test_gui
   * thresholds       - read, validate and save the thresholds in config.yaml, keeping its comments
   * summarise        - the numbers on the Summary tab
   * run_validation   - one validation run plus the exceptions report, with a progress callback
+  * issue_view       - what the in-app issue viewer shows: the rows around a mistake, the bad cell marked
+  * record_decision  - HQ's Accept / Reject on a held row, from the app: saved to the consolidated workbook
+                       (the same place a decision typed in Excel goes) and logged in hq_decisions_log.csv
 """
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import logging
+import os
 import re
 import shutil
 import statistics
@@ -310,10 +315,11 @@ def report_path(out_dir: Path, week: dt.date) -> Path:
     return Path(out_dir) / f"exceptions_{week:%Y%m%d}.xlsx"
 
 
-def run_validation(folder: Path, week: dt.date, out_dir: Path, progress=None):
-    """One run: validate (applying HQ's decisions from this week's consolidated workbook, if there is one),
-    then write the exceptions report. Returns (validator, report path)."""
-    decisions = outputs.read_decisions(outputs.consolidated_path(out_dir, week), folder)
+def run_validation(folder: Path, week: dt.date, out_dir: Path, progress=None, decisions: dict | None = None):
+    """One run: validate (applying HQ's decisions from this week's consolidated workbook, if there is one,
+    or the decisions given), then write the exceptions report. Returns (validator, report path)."""
+    if decisions is None:
+        decisions = outputs.read_decisions(outputs.consolidated_path(out_dir, week), folder)
     v = validate.Validator(Path(folder), week, decisions=decisions).run(progress)
     try:                                        # statistics on top of the rules: never allowed to stop a run
         import anomaly
@@ -358,3 +364,196 @@ def build_output(kind: str, v: "validate.Validator", folder: Path, out_dir: Path
         hist = outputs.history(Path(folder), v.week_end, v)
         return deck.build_deck(v, deck.deck_path(out_dir, v.week_end), hist)
     raise ValueError(kind)
+
+
+# ---------- issue viewer ----------
+# Which column(s) each row-level rule is about, so the viewer can mark the cell. Error 25 (a value the app
+# can't read) names its column(s) in the detail text instead.
+PROBLEM_COLUMNS = {7: ["Item code"], 8: ["Quantity"], 9: ["Reason"], 10: ["Date"], 12: ["Actual hours"],
+                   13: ["Actual hours", "Absence code"], 16: ["Opening qty"],
+                   17: ["Closing counted qty", "Opening qty", "Received qty"], 18: ["Closing counted qty"],
+                   20: ["Severity", "Action taken"], 21: ["Type", "Description"]}
+ATTR_BY_KEY = {"wastage": "wastage", "manpower": "manpower", "stock_take": "stock", "incidents": "incidents"}
+
+
+@dataclass
+class IssueView:
+    title: str                      # "KC34 · Wastage · row 14"
+    rule: str                       # "#8 Quantity not a positive number (Held for review)"
+    detail: str                     # the validator's own words
+    fix: str                        # what the outlet must do (config.yaml error_fixes)
+    file: str
+    sheet: str
+    header: list                    # column names of the sheet ([] for file-level issues)
+    rows: list                      # [(Excel row, [values])] around the problem row
+    target_row: int | None
+    problem_cols: list              # indexes into header of the cells to mark
+    cell: str | None                # Excel address of the first marked cell, e.g. "E14"
+    decidable: bool                 # a held row in a file that is consolidated: HQ can Accept or Reject it
+    decision: str                   # the row's current HQ decision ("" if none)
+    why_not: str                    # why Accept / Reject isn't offered, in plain words
+
+
+def _col_letter(i: int) -> str:
+    s = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _show(x) -> str:
+    if x is None:
+        return ""
+    if isinstance(x, dt.datetime):
+        return f"{x:%d/%m/%Y}" if (x.hour, x.minute, x.second) == (0, 0, 0) else f"{x:%d/%m/%Y %H:%M}"
+    if isinstance(x, dt.date):
+        return f"{x:%d/%m/%Y}"
+    if isinstance(x, float):
+        return f"{x:g}"
+    return str(x)
+
+
+def problem_columns(e, header: list) -> list:
+    names = PROBLEM_COLUMNS.get(e.error, [])
+    if e.error == 25:                                 # the detail names the unreadable column(s)
+        text = e.detail.lower()
+        names = [h for h in header if h and str(h).split(" (")[0].lower() in text]
+    return [header.index(n) for n in names if n in header]
+
+
+def source_row(v, e) -> dict | None:
+    """The validator's copy of the row an exception is about (None for file-level issues)."""
+    if e.row is None:
+        return None
+    key = next((k for k, name in v.cfg["sheets"].items() if name == e.sheet), None)
+    attr = ATTR_BY_KEY.get(key)
+    for f in v.files:
+        if f.path.name == e.file and attr:
+            return next((r for r in getattr(f, attr) if r["_row"] == e.row), None)
+    return None
+
+
+def _file_of(v, e):
+    return next((f for f in v.files if f.path.name == e.file), None)
+
+
+def current_decision(v, e) -> str:
+    r = source_row(v, e)
+    if r is None:
+        return ""
+    if r.get("_decision"):
+        return r["_decision"]
+    d = v.decisions.get((e.file, e.sheet, e.row))
+    return d[0] if d else ""
+
+
+def issue_view(v, e, context: int = 6) -> IssueView:
+    """Everything the viewer needs for one exception, read from the outlet's own file (read-only: the app
+    never changes outlet data)."""
+    cfg = v.cfg
+    sev = e.severity
+    rule = f"#{e.error} {cfg['error_names'].get(e.error, '')} ({sev})"
+    fix = cfg.get("error_fixes", {}).get(e.error, "")
+    f = _file_of(v, e)
+    header, rows, cols, cell = [], [], [], None
+    if e.row is not None and f is not None:
+        try:
+            from openpyxl import load_workbook
+            wb = load_workbook(f.path, read_only=True, data_only=True)
+            ws = wb[e.sheet]
+            all_rows = list(ws.iter_rows(values_only=True))
+            wb.close()
+            if all_rows:
+                header = [str(h).strip() if h is not None else "" for h in all_rows[0]]
+                while header and not header[-1]:
+                    header.pop()
+                lo, hi = max(2, e.row - context), min(len(all_rows), e.row + context)
+                rows = [(i, [_show(x) for x in all_rows[i - 1][:len(header)]]) for i in range(lo, hi + 1)]
+                cols = problem_columns(e, header)
+                if cols:
+                    cell = f"{_col_letter(cols[0])}{e.row}"
+        except Exception as ex:                       # a file that won't open is itself an exception (#6)
+            log.warning("Issue viewer couldn't read %s: %s", e.file, ex)
+    decision = current_decision(v, e)
+    held_row = e.row is not None and sev == "Held for review"
+    why = ""
+    if not held_row:
+        why = {"Blocking": "Blocking: the outlet must fix the file and send it again.",
+               "Warning": "A warning only: the row is counted as entered."}.get(sev, "Only held rows take an HQ decision.")
+        if e.row is None and sev == "Held for review":
+            why = "This applies to the whole file, so it can't be accepted row by row."
+    elif f is None or f.status == "Blocking" or f.skip_content:
+        why = "The file is blocked, so its rows aren't consolidated. The outlet must resend it."
+    elif source_row(v, e) is None:
+        why = "Row not found in this week's file."
+    title = f"{e.outlet} · {e.sheet}" + (f" · row {e.row}" if e.row else "") + f" · {e.file}"
+    return IssueView(title, rule, e.detail, fix, e.file, e.sheet, header, rows, e.row, cols, cell,
+                     held_row and not why, decision, why)
+
+
+# ---------- HQ decisions from the app ----------
+DECISIONS_LOG = "hq_decisions_log.csv"
+DECISIONS_LOG_HEAD = ["Logged at", "Run by", "Run ID", "Week ending", "File", "Outlet", "Sheet", "Excel row",
+                      "Decision", "Previous decision", "Row check", "Made in"]
+
+
+def locked(path: Path) -> bool:
+    """True if Excel (or anything else) has the file open, so it mustn't be overwritten. Excel leaves a
+    ~$name owner file beside a workbook it has open; on Windows an open file also can't be renamed."""
+    path = Path(path)
+    if (path.parent / ("~$" + path.name)).exists():
+        return True
+    if path.exists():
+        try:
+            os.replace(path, path)
+        except OSError:
+            return True
+    return False
+
+
+def record_decision(v, out_dir: Path, e, decision: str, progress=None):
+    """HQ's Accept / Reject (or "" to clear) on the held row behind exception e.
+
+    The decision is stored where a decision typed in Excel is stored - the HQ decision column of this week's
+    consolidated workbook - so there is one record whichever way HQ works. It is tied to the row's current
+    values (Row check): if the outlet later changes the row, the decision is ignored, as in Excel.
+    Steps: refuse if the workbook or report is open; log the decision; re-validate with it; rebuild the
+    workbook so its colours and Decisions log show the outcome. Returns (validator, report path, workbook)."""
+    if decision not in ("Accept", "Reject", ""):
+        raise ValueError(decision)
+    out_dir = Path(out_dir)
+    wb_path = outputs.consolidated_path(out_dir, v.week_end)
+    for p in (wb_path, report_path(out_dir, v.week_end)):
+        if locked(p):
+            raise PermissionError(f"{p.name} is open in Excel. Close it, then try again "
+                                  "(the decision has not been recorded).")
+    r = source_row(v, e)
+    if r is None:
+        raise ValueError(f"Row {e.row} of {e.sheet} isn't in this week's {e.file}")
+    if not issue_view(v, e).decidable and decision:
+        raise ValueError(issue_view(v, e).why_not or "This issue doesn't take an HQ decision.")
+    key = (e.file, e.sheet, e.row)
+    decisions = outputs.read_decisions(wb_path, v.folder) if wb_path.exists() else dict(v.decisions)
+    previous = (decisions.get(key) or ("",))[0]
+    fp = validate.fingerprint(r)
+    if decision:
+        decisions[key] = (decision, fp)
+    else:
+        decisions.pop(key, None)
+    log_path = out_dir / DECISIONS_LOG
+    out_dir.mkdir(parents=True, exist_ok=True)
+    new = not log_path.exists()
+    with open(log_path, "a", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        if new:
+            w.writerow(DECISIONS_LOG_HEAD)
+        w.writerow([dt.datetime.now().replace(microsecond=0).isoformat(" "), validate.run_user(), v.run_id,
+                    f"{v.week_end:%Y-%m-%d}", e.file, e.outlet, e.sheet, e.row, decision or "Cleared",
+                    previous or "", fp, "App"])
+    log.info("HQ decision made in the app by %s: %s %s row %s -> %s (was %s)", validate.run_user(), e.file,
+             e.sheet, e.row, decision or "cleared", previous or "none")
+    v2, path = run_validation(v.folder, v.week_end, out_dir, progress, decisions=decisions)
+    wb = outputs.build_workbook(v2, wb_path)
+    return v2, path, wb

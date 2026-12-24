@@ -10,10 +10,20 @@
 
 ## Try it in one minute (Windows, no Python needed)
 
-1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.1.0-windows.zip`** (about 34 MB). Not "Source code": that is the raw code and needs Python.
+1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.2.0-windows.zip`** (about 67 MB). Not "Source code": that is the raw code and needs Python.
 2. Right-click the downloaded zip › **Extract All…** › **Extract**, then open the **`BranchReportConsolidator`** folder it creates.
 3. Double-click **`BranchReportConsolidator.exe`** (if Windows hides file endings, it shows as `BranchReportConsolidator`, type **Application**). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
-4. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck.
+4. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck. On **Outlet status**, double-click an outlet to see each of its mistakes inside the app, in its own sheet with the cell marked.
+
+### Verify your download
+
+Before running an app from the internet, check it is the file we built. Every release lists the SHA-256 fingerprint of the zip and of the `.exe` in its notes and in **`SHA256SUMS.txt`** under Assets.
+
+1. Open PowerShell in the folder with the file (in File Explorer, type `powershell` in the address bar and press Enter).
+2. Run `Get-FileHash .\BranchReportConsolidator-v1.2.0-windows.zip` (or, after extracting, `Get-FileHash .\BranchReportConsolidator.exe`).
+3. The `Hash` shown must match the line for that file on the release page, character for character (capitals don't matter). If it doesn't, delete the file and download it again from the release page; don't run it.
+
+What this proves, and what it doesn't: a matching hash proves your copy is byte-for-byte the one published on the release page. It relies on the release page itself being genuine, which is why each build also carries a **build attestation**: a record, signed by GitHub, that the files were built by this repository's release workflow from the tagged source code. Anyone with the GitHub CLI can check it with `gh attestation verify BranchReportConsolidator-v1.2.0-windows.zip -R an6821-kopi-co/branch-report-consolidator`. The `.exe` is not code-signed with a paid certificate, so Windows SmartScreen still asks the first time. Inside the app, **About / verify** shows the build's SHA-256, which is also recorded with every run; that is for tracing which build produced a report, not a security check, because a tampered copy could display anything.
 
 **Mac** (no `.exe` on Mac; the app runs from the code):
 
@@ -48,11 +58,12 @@ Both are fictional. Switch between them with **Open an example**. The mini-mart 
 
 - **Checks** every file against up to 26 business rules: wrong week, old template, unknown item codes, impossible hours, stock that doesn't add up, unreported food-safety incidents.
 - **Consolidates** what can be trusted. Suspect rows stay visible but uncounted until HQ accepts or rejects them; the app never edits a branch's file.
+- **Shows each mistake where it is.** Select an issue and the app shows the branch's own sheet around it, with the bad cell marked, the rule broken and what the branch must do, without opening the file. Held rows can be accepted or rejected right there: HQ confirms each one, and the app records it in the workbook, re-checks the week and logs who decided what, when, on which version of the row.
 - **Reports**: an Excel workbook with every exception linked to its row, a Word note for each branch, and a PowerPoint flash deck for the meeting.
 - **Gives every branch feedback, every week.** Each branch's note says what to fix, then shows its week against the chain median and its quarter among the branches, its targets, and its last 8 weeks as charts, with the trend in plain words. Targets are HQ's, branch by branch: the app suggests each branch's own 8-week average in grey, and HQ types the target it wants.
 - **Spots the unusual.** Statistics (no AI model) flag figures that pass every rule but stand out: a branch whose staff hours, wastage or stock result is far from the other branches this week, or from its own recent weeks. Each is a question for HQ, never an error. In testing it caught one branch's staff hours inflated by 30% in 10 runs out of 10 and wastage inflated by 50% in 9 of 10, where no rule caught any of them, and it stayed silent on normal weeks.
 - **Follows up.** Every run updates a tracker of which branches are late, still missing past the deadline, or owe a corrected file, and which branches keep having problems. One button emails every branch its note. Clean branches are emailed automatically through HQ's Outlook once HQ confirms the batch; any branch with something to fix gets a draft that HQ checks and sends. Never twice, never to a placeholder address, and every email is logged.
-- **Leaves an audit trail.** Every run logs who ran it, the app version, a fingerprint of the settings used and of every input file (targets included), each outlet's result, every HQ decision, every target change and every email. The workbook repeats this on its Run details and Decisions log sheets, so any figure can be traced to the exact files and rules that produced it.
+- **Leaves an audit trail.** Every run logs who ran it, the app version, a fingerprint of the settings used and of every input file (targets included), each outlet's result, every HQ decision, every target change and every email, plus the SHA-256 of the app build itself. The workbook repeats this on its Run details and Decisions log sheets, so any figure can be traced to the exact files and rules that produced it.
 - **Hands out the template.** **Make blank template** writes the workbook branches fill in, built from the same rules it will be checked against: dropdowns for every list, the item codes, and number and date checks, so fewer mistakes reach HQ in the first place.
 
 | Output | What's in it |
