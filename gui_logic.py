@@ -17,7 +17,6 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import logging
-import os
 import re
 import shutil
 import statistics
@@ -500,14 +499,16 @@ DECISIONS_LOG_HEAD = ["Logged at", "Run by", "Run ID", "Week ending", "File", "O
 
 
 def locked(path: Path) -> bool:
-    """True if Excel (or anything else) has the file open, so it mustn't be overwritten. Excel leaves a
-    ~$name owner file beside a workbook it has open; on Windows an open file also can't be renamed."""
+    """True if Excel has the file open, so it mustn't be overwritten. Excel leaves a ~$name owner file beside
+    a workbook it has open, and on Windows it also refuses anyone else write access: so try opening the file
+    for writing (without changing it). The app's own read-only handles don't count."""
     path = Path(path)
     if (path.parent / ("~$" + path.name)).exists():
         return True
     if path.exists():
         try:
-            os.replace(path, path)
+            with open(path, "r+b"):
+                pass
         except OSError:
             return True
     return False

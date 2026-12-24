@@ -117,20 +117,23 @@ def _read(path: Path) -> list[dict]:
     if not path.exists():
         return []
     wb = load_workbook(path, read_only=True)
-    if "All weeks" not in wb.sheetnames:
-        return []
-    it = wb["All weeks"].iter_rows(values_only=True)
-    head = list(next(it, []))
-    out = []
-    for r in it:
-        if not r or r[0] is None:
-            continue
-        d = dict(zip(head, r))
-        for k in ("Week ending",):
-            if isinstance(d.get(k), dt.datetime):
-                d[k] = d[k].date()
-        out.append(d)
-    return out
+    try:
+        if "All weeks" not in wb.sheetnames:
+            return []
+        it = wb["All weeks"].iter_rows(values_only=True)
+        head = list(next(it, []))
+        out = []
+        for r in it:
+            if not r or r[0] is None:
+                continue
+            d = dict(zip(head, r))
+            for k in ("Week ending",):
+                if isinstance(d.get(k), dt.datetime):
+                    d[k] = d[k].date()
+            out.append(d)
+        return out
+    finally:
+        wb.close()                  # release the file before the tracker is saved over it (Windows)
 
 
 def merge(old: dict | None, new: dict, now: dt.datetime) -> dict:

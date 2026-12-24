@@ -164,3 +164,13 @@ def test_release_checksums(tmp_path, monkeypatch):
     assert lines == [f"{validate.file_sha256(z)}  {z.name}", f"{validate.file_sha256(exe)}  {exe.name}"]
     notes = (tmp_path / "release_hashes.md").read_text()
     assert validate.file_sha256(exe) in notes and "Get-FileHash" in notes and "gh attestation verify" in notes
+
+
+def test_the_apps_own_reads_dont_count_as_open_in_excel(run):
+    """On Windows a file the app itself still has open would look 'open in Excel' and block every decision
+    (found by the Windows CI run): reading decisions must release the workbook."""
+    d, out, v = run
+    book = outputs.build_workbook(v, outputs.consolidated_path(out, v.week_end))
+    outputs.read_decisions(book, d)
+    gui_logic.run_validation(d, v.week_end, out)
+    assert not gui_logic.locked(book)

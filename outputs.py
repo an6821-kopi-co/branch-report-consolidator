@@ -400,19 +400,22 @@ def read_decisions(path: Path, folder: Path | None = None) -> dict:
     cfg = validate.load_config(folder)
     wb = load_workbook(path, read_only=True, data_only=True)
     out = {}
-    for _, title, key in DATA_SHEETS:
-        if title not in wb.sheetnames:
-            continue
-        rows = wb[title].iter_rows(values_only=True)
-        head = list(next(rows, []))
-        if "HQ decision" not in head:
-            continue
-        i_file, i_row = head.index("Source file"), head.index("Source row")
-        i_dec, i_fp = head.index("HQ decision"), head.index("Row check")
-        for r in rows:
-            d = str(r[i_dec] or "").strip().capitalize()
-            if d in ("Accept", "Reject") and r[i_file] and r[i_row]:
-                out[(r[i_file], cfg["sheets"][key], int(r[i_row]))] = (d, r[i_fp])
+    try:
+        for _, title, key in DATA_SHEETS:
+            if title not in wb.sheetnames:
+                continue
+            rows = wb[title].iter_rows(values_only=True)
+            head = list(next(rows, []))
+            if "HQ decision" not in head:
+                continue
+            i_file, i_row = head.index("Source file"), head.index("Source row")
+            i_dec, i_fp = head.index("HQ decision"), head.index("Row check")
+            for r in rows:
+                d = str(r[i_dec] or "").strip().capitalize()
+                if d in ("Accept", "Reject") and r[i_file] and r[i_row]:
+                    out[(r[i_file], cfg["sheets"][key], int(r[i_row]))] = (d, r[i_fp])
+    finally:
+        wb.close()          # read-only mode keeps the file open until closed: on Windows that blocks HQ's next save
     log.info("%d HQ decisions read from %s", len(out), path.name)
     return out
 
