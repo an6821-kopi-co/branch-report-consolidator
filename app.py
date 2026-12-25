@@ -143,13 +143,12 @@ class App(tk.Tk):
             menu.add_command(label=label, command=lambda sub=sub: self.open_example(sub))
         ex["menu"] = menu
         ex.grid(row=0, column=4, sticky="e", padx=4)
-        ttk.Button(top, text="Make blank template...", command=self.make_template).grid(row=0, column=5, sticky="e")
-        ttk.Button(top, text="About / verify", command=self.show_about).grid(row=0, column=6, sticky="e", padx=(4, 0))
+        ttk.Button(top, text="Make blank template...", command=self.make_template).grid(row=0, column=5, sticky="ew")
 
         ttk.Label(top, text="Input folder").grid(row=1, column=0, sticky="w", pady=(8, 2))
         ttk.Entry(top, textvariable=self.folder, width=70).grid(row=1, column=1, columnspan=3, sticky="we", pady=(8, 2))
         ttk.Button(top, text="Browse...", command=self.choose_folder).grid(row=1, column=4, padx=4, pady=(8, 2))
-        ttk.Button(top, text="Generate sample data...", command=self.open_generator).grid(row=1, column=5, pady=(8, 2))
+        ttk.Button(top, text="Generate sample data...", command=self.open_generator).grid(row=1, column=5, sticky="ew", pady=(8, 2))
 
         ttk.Label(top, text="Week ending (Sunday)").grid(row=2, column=0, sticky="w", pady=2)
         self.week_box = ttk.Combobox(top, textvariable=self.week, width=14)
@@ -157,6 +156,8 @@ class App(tk.Tk):
         ttk.Label(top, text="Reports to").grid(row=2, column=2, sticky="e", padx=(12, 4))
         ttk.Entry(top, textvariable=self.out_dir, width=40).grid(row=2, column=3, sticky="we", pady=2)
         ttk.Button(top, text="Browse...", command=self.choose_out_dir).grid(row=2, column=4, padx=4, pady=2)
+        # right-hand column: the three app-level buttons stacked, same width
+        ttk.Button(top, text="About / verify", command=self.show_about).grid(row=2, column=5, sticky="ew", pady=2)
         top.columnconfigure(3, weight=1)
 
         self.inputs_label = ttk.Label(top, text="", foreground="#444")
