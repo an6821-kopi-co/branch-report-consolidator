@@ -10,7 +10,7 @@
 
 ## Try it in one minute (Windows, no Python needed)
 
-1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.2.0-windows.zip`** (about 67 MB). Not "Source code": that is the raw code and needs Python.
+1. Open the [latest release](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest) and, under **Assets**, click **`BranchReportConsolidator-v1.2.1-windows.zip`** (about 69 MB). Not "Source code": that is the raw code and needs Python.
 2. Right-click the downloaded zip › **Extract All…** › **Extract**, then open the **`BranchReportConsolidator`** folder it creates.
 3. Double-click **`BranchReportConsolidator.exe`** (if Windows hides file endings, it shows as `BranchReportConsolidator`, type **Application**). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time.
 4. The app opens on an example week. Press **Validate**, look through the tabs, then press **Build all three** for the Excel workbook, the Word notes and the PowerPoint deck. On **Outlet status**, double-click an outlet to see each of its mistakes inside the app, in its own sheet with the cell marked.
@@ -20,10 +20,10 @@
 Before running an app from the internet, check it is the file we built. Every release lists the SHA-256 fingerprint of the zip and of the `.exe` in its notes and in **`SHA256SUMS.txt`** under Assets.
 
 1. Open PowerShell in the folder with the file (in File Explorer, type `powershell` in the address bar and press Enter).
-2. Run `Get-FileHash .\BranchReportConsolidator-v1.2.0-windows.zip` (or, after extracting, `Get-FileHash .\BranchReportConsolidator.exe`).
+2. Run `Get-FileHash .\BranchReportConsolidator-v1.2.1-windows.zip` (or, after extracting, `Get-FileHash .\BranchReportConsolidator.exe`).
 3. The `Hash` shown must match the line for that file on the release page, character for character (capitals don't matter). If it doesn't, delete the file and download it again from the release page; don't run it.
 
-What this proves, and what it doesn't: a matching hash proves your copy is byte-for-byte the one published on the release page. It relies on the release page itself being genuine, which is why each build also carries a **build attestation**: a record, signed by GitHub, that the files were built by this repository's release workflow from the tagged source code. Anyone with the GitHub CLI can check it with `gh attestation verify BranchReportConsolidator-v1.2.0-windows.zip -R an6821-kopi-co/branch-report-consolidator`. The `.exe` is not code-signed with a paid certificate, so Windows SmartScreen still asks the first time. Inside the app, **About / verify** shows the build's SHA-256, which is also recorded with every run; that is for tracing which build produced a report, not a security check, because a tampered copy could display anything.
+What this proves, and what it doesn't: a matching hash proves your copy is byte-for-byte the one published on the release page. It relies on the release page itself being genuine, which is why each build also carries a **build attestation**: a record, signed by GitHub, that the files were built by this repository's release workflow from the tagged source code. Anyone with the GitHub CLI can check it with `gh attestation verify BranchReportConsolidator-v1.2.1-windows.zip -R an6821-kopi-co/branch-report-consolidator`. The `.exe` is not code-signed with a paid certificate, so Windows SmartScreen still asks the first time. Inside the app, **About / verify** shows the build's SHA-256, which is also recorded with every run; that is for tracing which build produced a report, not a security check, because a tampered copy could display anything.
 
 **Mac** (no `.exe` on Mac; the app runs from the code):
 

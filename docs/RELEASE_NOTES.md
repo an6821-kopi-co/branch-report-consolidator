@@ -1,8 +1,12 @@
-## Branch Report Consolidator v1.2.0
+## Branch Report Consolidator v1.2.1
 
 Checks every branch's weekly Excel report against your business rules, consolidates what can be trusted, chases what's late or wrong, writes each branch a note saying exactly what to fix and how it is doing against its targets, and builds the meeting deck.
 
-### What's new in v1.2.0
+### What's new in v1.2.1
+
+- Tidier top bar: **About / verify** sits under **Generate sample data**, with the three app-level buttons the same width. Nothing else changed.
+
+### New in v1.2.0
 
 - **Verify your download:** the SHA-256 fingerprints of the zip and the `.exe` are listed at the end of these notes and in **SHA256SUMS.txt** under Assets, and each build carries a build attestation signed by GitHub. See step 2 below.
 - **See each mistake inside the app:** select an issue and the outlet's own sheet appears below the list, with the bad cell marked and what to do. Double-click an outlet on **Outlet status** to start.
@@ -11,8 +15,8 @@ Checks every branch's weekly Excel report against your business rules, consolida
 
 ### Download and run (Windows, no Python needed)
 
-1. Under **Assets** below, click **BranchReportConsolidator-v1.2.0-windows.zip** (about 67 MB). Not "Source code": that is the raw code and needs Python.
-2. **Check it is genuine (one minute):** in PowerShell in your Downloads folder, run `Get-FileHash .\BranchReportConsolidator-v1.2.0-windows.zip`. The hash must match the zip's line in the table at the end of these notes. If it doesn't, delete it and download again.
+1. Under **Assets** below, click **BranchReportConsolidator-v1.2.1-windows.zip** (about 69 MB). Not "Source code": that is the raw code and needs Python.
+2. **Check it is genuine (one minute):** in PowerShell in your Downloads folder, run `Get-FileHash .\BranchReportConsolidator-v1.2.1-windows.zip`. The hash must match the zip's line in the table at the end of these notes. If it doesn't, delete it and download again.
 3. Right-click the downloaded zip › **Extract All…** › **Extract**. Documents or Desktop is fine; avoid Program Files.
 4. Open the extracted **BranchReportConsolidator** folder and double-click **BranchReportConsolidator.exe**. If Windows hides file endings, it shows as **BranchReportConsolidator** with type **Application**. The README.txt beside it repeats these steps.
 5. If Windows says "Windows protected your PC", click **More info › Run anyway**. The app isn't code-signed; Windows asks only the first time.

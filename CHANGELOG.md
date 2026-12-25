@@ -2,7 +2,11 @@
 
 What changed in each version of the Branch Report Consolidator. Newest first.
 
-## v1.2.0 - December 2026
+## v1.2.1 - 25 December 2026
+
+- Top bar: **About / verify** moved under **Generate sample data**; Make blank template, Generate sample data and About / verify are now one column of equal-width buttons. No change to any rule, output or check.
+
+## v1.2.0 - 25 December 2026
 
 Download security and an easier way to review mistakes, from the W05 demo feedback. No change to any rule or threshold.
 
