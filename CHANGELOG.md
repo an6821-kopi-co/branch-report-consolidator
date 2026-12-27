@@ -2,6 +2,17 @@
 
 What changed in each version of the Branch Report Consolidator. Newest first.
 
+## v1.2.2 - 28 December 2026
+
+No procedural gaps between a change and the outputs. No change to any rule or threshold.
+
+- **One step builds everything.** Validate builds the exceptions report, consolidated workbook, every outlet note, the flash deck and the follow-up tracker from the same run, and stamps them (`outputs_<date>.json`: run ID plus the size and modified time of every input). The output buttons are now **Open workbook**, **Open outlet notes**, **Open flash deck** and **Rebuild all**.
+- **Decisions update everything.** Accept / Reject in the app now rebuilds the notes, deck and tracker as well as the workbook. Decisions saved in Excel, a resent outlet file, an edited `targets.xlsx` or new settings mark the outputs out of date within 3 seconds, with what changed; saving settings in the app re-runs straight away.
+- **Never opened or emailed stale.** Any Open button and Email branches validate and rebuild first when anything changed; notes carry a `.built_from` stamp and the emails rebuild any note older than the latest run.
+- **Old drafts replaced.** Making the emails again moves the earlier `.eml` for that outlet to `superseded/` (with the time), or moves the app's own earlier Outlook draft (tagged with the outlet and week) to Deleted Items. Nothing HQ wrote and nothing already sent is touched. After a decision on an outlet that already had an email this week, the app offers to make it again.
+- **All or nothing.** The app refuses, changing nothing, while any output is open in Excel, Word or PowerPoint, so the files never disagree with each other.
+- Faster re-runs: HQ's own files (POS exports, masters, recipes) are read once and reused until they change.
+
 ## v1.2.1 - 25 December 2026
 
 - Top bar: **About / verify** moved under **Generate sample data**; Make blank template, Generate sample data and About / verify are now one column of equal-width buttons. No change to any rule, output or check.

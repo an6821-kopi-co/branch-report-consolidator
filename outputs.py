@@ -171,7 +171,7 @@ def build_workbook(v: Validator, path: Path) -> Path:
              ("", None),
              ("HQ decisions", "1. On a data sheet, filter Status = Held for review."),
              ("", "2. In HQ decision, choose Accept (count the row as entered) or Reject (leave it out)."),
-             ("", "3. Save this file under the same name and folder, then run Validate again."),
+             ("", "3. Save this file under the same name and folder. The app notices and rebuilds every output on the next Validate, Open or Email (or decide in the app: Accept / Reject)."),
              ("", "Accept counts a row only if its values can be counted: text in a number column or an unknown "
                   "item must be fixed by the outlet."),
              ("", "A decision is ignored if the outlet has since changed that row (the Row check column)."),
@@ -469,6 +469,26 @@ def _fmt(x, unit=""):
     return f"{x:,.0f}" if isinstance(x, (int, float)) else str(x)
 
 
+NOTES_STAMP = ".built_from"
+
+
+def notes_stamp(v) -> str:
+    """What a set of notes was built from: the run (results and HQ decisions) and the targets file as it was.
+    Emails compare it before attaching a note, so an outlet can never be sent a note older than HQ's latest
+    decision or targets."""
+    t = Path(v.folder) / "targets.xlsx"
+    tsig = f"{t.stat().st_size}:{t.stat().st_mtime:.3f}" if t.exists() else "none"
+    return f"{v.run_id}|{tsig}"
+
+
+def notes_current(v, out_dir: Path) -> bool:
+    p = Path(out_dir) / f"notes_{v.week_end:%Y%m%d}" / NOTES_STAMP
+    try:
+        return p.read_text(encoding="utf-8").strip() == notes_stamp(v)
+    except OSError:
+        return False
+
+
 def build_notes(v: Validator, out_dir: Path) -> list[Path]:
     """One Word note per outlet in the master, in notes_<YYYYMMDD>/."""
     from docx import Document
@@ -595,6 +615,7 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
             raise PermissionError(f"Can't save {path.name}: it is probably open in Word. Close it and try again.") from None
         paths.append(path)
     shutil.rmtree(charts, ignore_errors=True)            # the pictures are inside the notes now
+    (folder / NOTES_STAMP).write_text(notes_stamp(v), encoding="utf-8")   # which results these notes show
     log.info("%d outlet notes written to %s (%d weeks of history, %d branches with HQ targets)", len(paths), folder,
              len(hist["weeks"]), len(targets))
     return paths

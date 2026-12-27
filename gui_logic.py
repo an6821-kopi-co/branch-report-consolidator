@@ -10,6 +10,10 @@ Kept apart from app.py so it can be unit-tested without a screen (tests/test_gui
   * issue_view       - what the in-app issue viewer shows: the rows around a mistake, the bad cell marked
   * record_decision  - HQ's Accept / Reject on a held row, from the app: saved to the consolidated workbook
                        (the same place a decision typed in Excel goes) and logged in hq_decisions_log.csv
+  * full_run         - the whole chain in one step: validate, exceptions report, workbook, notes, deck and
+                       tracker, so nothing downstream is ever older than the results on screen
+  * outputs_current  - whether this week's outputs still match the inputs (files, settings, targets, HQ's
+                       decisions); every action that uses them refreshes first if not
 """
 
 from __future__ import annotations
@@ -520,16 +524,17 @@ def record_decision(v, out_dir: Path, e, decision: str, progress=None):
     The decision is stored where a decision typed in Excel is stored - the HQ decision column of this week's
     consolidated workbook - so there is one record whichever way HQ works. It is tied to the row's current
     values (Row check): if the outlet later changes the row, the decision is ignored, as in Excel.
-    Steps: refuse if the workbook or report is open; log the decision; re-validate with it; rebuild the
-    workbook so its colours and Decisions log show the outcome. Returns (validator, report path, workbook)."""
+    Steps: refuse if any of this week's outputs is open in Office; log the decision; then a full run with it,
+    so the report, workbook, notes, deck and tracker all show the outcome. Returns (validator, report path,
+    workbook); the follow-up summary is on validator.follow_up."""
     if decision not in ("Accept", "Reject", ""):
         raise ValueError(decision)
     out_dir = Path(out_dir)
     wb_path = outputs.consolidated_path(out_dir, v.week_end)
-    for p in (wb_path, report_path(out_dir, v.week_end)):
-        if locked(p):
-            raise PermissionError(f"{p.name} is open in Excel. Close it, then try again "
-                                  "(the decision has not been recorded).")
+    try:
+        refuse_if_open(output_files(v, out_dir))
+    except PermissionError as ex:
+        raise PermissionError(str(ex).replace("(nothing was changed)", "(the decision has not been recorded)"))
     r = source_row(v, e)
     if r is None:
         raise ValueError(f"Row {e.row} of {e.sheet} isn't in this week's {e.file}")
@@ -555,6 +560,135 @@ def record_decision(v, out_dir: Path, e, decision: str, progress=None):
                     previous or "", fp, "App"])
     log.info("HQ decision made in the app by %s: %s %s row %s -> %s (was %s)", validate.run_user(), e.file,
              e.sheet, e.row, decision or "cleared", previous or "none")
-    v2, path = run_validation(v.folder, v.week_end, out_dir, progress, decisions=decisions)
-    wb = outputs.build_workbook(v2, wb_path)
-    return v2, path, wb
+    v2, path, fu = full_run(v.folder, v.week_end, out_dir, progress, decisions=decisions)
+    v2.follow_up = fu
+    return v2, path, wb_path
+
+
+# ---------- keeping every output in step with the results ----------
+# One rule: whenever the results can change (Validate, a decision in the app, a decision saved in the workbook,
+# a resent file, new targets, new settings), everything built from them is rebuilt in the same step. A stamp
+# per week records which run built the outputs and what the inputs looked like then; before any action that
+# uses the outputs (emails, opening an output) the app compares it with the inputs now and refreshes if needed.
+OUTPUT_KINDS = ("workbook", "notes", "deck")
+
+
+def stamp_path(out_dir: Path, week: dt.date) -> Path:
+    return Path(out_dir) / f"outputs_{week:%Y%m%d}.json"
+
+
+def input_signature(folder: Path, out_dir: Path, week: dt.date) -> dict:
+    """Name, size and modified time of everything the week's results depend on: the data folder's files (POS
+    exports, masters, targets.xlsx, its config.yaml), outlet_files/ (every outlet workbook, so a resent or newly
+    arrived file counts), the settings in use, and the consolidated workbook, where HQ's Excel decisions live.
+    Cheap enough to check every few seconds."""
+    sig = {}
+    folder = Path(folder)
+    paths = [p for p in folder.iterdir() if p.is_file()] if folder.exists() else []
+    if (folder / "outlet_files").is_dir():                     # where the outlets' workbooks are saved
+        paths += [p for p in (folder / "outlet_files").iterdir() if p.is_file()]
+    wb = outputs.consolidated_path(out_dir, week)
+    paths.append(wb)
+    cfg = validate.config_path(folder)                         # the app's own config.yaml if the folder has none
+    if cfg.parent.resolve() != Path(folder).resolve():
+        paths.append(cfg)
+    own = ("exceptions_", "consolidated_", "follow_up_tracker", "flash_deck_", "outputs_")   # if reports go here too
+    for p in paths:
+        if p.name.startswith("~$") or p.suffix.lower() not in (".xlsx", ".yaml", ".yml"):
+            continue
+        if p != wb and p.name.startswith(own):
+            continue
+        try:
+            st = p.stat()
+            key = (str(p.relative_to(Path(out_dir))) if p == wb else "settings: " + p.name if p == cfg
+                   else "outlet_files/" + p.name if p.parent.name == "outlet_files" else p.name)
+            sig[key] = [st.st_size, round(st.st_mtime, 3)]
+        except OSError:
+            pass
+    return sig
+
+
+def output_files(v, out_dir: Path) -> list:
+    """Every file a full run writes for this week (those that exist), for the open-in-Office check."""
+    import deck
+    import tracker
+    out_dir = Path(out_dir)
+    files = [report_path(out_dir, v.week_end), outputs.consolidated_path(out_dir, v.week_end),
+             deck.deck_path(out_dir, v.week_end), tracker.tracker_path(out_dir)]
+    notes = out_dir / f"notes_{v.week_end:%Y%m%d}"
+    if notes.exists():
+        files += sorted(notes.glob("*.docx"))
+    return [f for f in files if f.exists()]
+
+
+def open_files(paths) -> list:
+    """The outputs that Excel, Word or PowerPoint has open (so they mustn't be overwritten)."""
+    hits = [p for p in paths if locked(p)]
+    for d in {Path(p).parent for p in paths}:                 # Word shortens the owner file of long names
+        for owner in d.glob("~$*"):
+            tail = owner.name[2:]
+            hits += [p for p in paths if Path(p).parent == d and Path(p).name.endswith(tail) and p not in hits]
+    return hits
+
+
+def refuse_if_open(paths):
+    hits = open_files(paths)
+    if hits:
+        names = ", ".join(Path(p).name for p in hits[:4]) + (" and others" if len(hits) > 4 else "")
+        raise PermissionError(f"{names} {'is' if len(hits) == 1 else 'are'} open in Excel, Word or PowerPoint. "
+                              f"Close {'it' if len(hits) == 1 else 'them'}, then try again (nothing was changed).")
+
+
+def full_run(folder: Path, week: dt.date, out_dir: Path, progress=None, decisions: dict | None = None):
+    """Validate, then rebuild everything that depends on the results: exceptions report, consolidated workbook,
+    outlet notes, flash deck and follow-up tracker. Refuses before changing anything if one of them is open in
+    Office. Returns (validator, report path, follow-up summary or None)."""
+    folder, out_dir = Path(folder), Path(out_dir)
+    tick = progress or (lambda d, n, msg: None)
+
+    class _V:                                                  # just enough to list this week's output files
+        week_end = week
+    refuse_if_open(output_files(_V, out_dir))
+    v, report = run_validation(folder, week, out_dir, lambda d, n, m: tick(d, n + 4, m), decisions=decisions)
+    n = len(v.files) + 4
+    for i, k in enumerate(OUTPUT_KINDS):
+        tick(n - 4 + i, n, f"Rebuilding the {'consolidated workbook' if k == 'workbook' else 'outlet notes' if k == 'notes' else 'flash deck'}...")
+        build_output(k, v, folder, out_dir)
+    tick(n - 1, n, "Updating the follow-up tracker...")
+    try:
+        fu = follow_up(v, folder, out_dir)
+    except Exception:                                          # the tracker must never stop the week's results
+        log.error("Follow-up tracker failed", exc_info=True)
+        fu = None
+    write_stamp(v, folder, out_dir)
+    tick(n, n, "Done")
+    log.info("Run %s: workbook, notes, deck and tracker rebuilt from these results", v.run_id)
+    return v, report, fu
+
+
+def write_stamp(v, folder: Path, out_dir: Path) -> None:
+    import json
+    data = {"run_id": v.run_id, "week_end": f"{v.week_end:%Y-%m-%d}", "built": list(OUTPUT_KINDS),
+            "at": dt.datetime.now().replace(microsecond=0).isoformat(" "),
+            "inputs": input_signature(folder, out_dir, v.week_end)}
+    stamp_path(out_dir, v.week_end).write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def outputs_current(v, folder: Path, out_dir: Path) -> tuple[bool, str]:
+    """(True, "") if this week's outputs were built from these results and no input has changed since;
+    otherwise (False, what changed), in words HQ can act on."""
+    import json
+    if v is None:
+        return False, "nothing validated yet"
+    try:
+        data = json.loads(stamp_path(out_dir, v.week_end).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, "the outputs haven't been built from these results"
+    if data.get("run_id") != v.run_id:
+        return False, "the outputs were built from an earlier run"
+    now, then = input_signature(folder, out_dir, v.week_end), data.get("inputs", {})
+    changed = sorted(k for k in set(now) | set(then) if now.get(k) != then.get(k))
+    if changed:
+        names = ", ".join(Path(k).name for k in changed[:3]) + (" and others" if len(changed) > 3 else "")
+        return False, f"{names} changed since the last run"
+    return True, ""

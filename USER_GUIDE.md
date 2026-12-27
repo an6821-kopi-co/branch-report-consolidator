@@ -4,7 +4,7 @@ For the HQ analyst who runs the weekly consolidation. It takes about five minute
 
 ## 1. Install (once)
 
-**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.2.1-windows.zip` (not "Source code"). To check it is genuine, see *Verify your download* in the README. Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
+**Windows, no Python needed:** on the project's [Releases page](https://github.com/an6821-kopi-co/branch-report-consolidator/releases/latest), under **Assets**, download `BranchReportConsolidator-v1.2.2-windows.zip` (not "Source code"). To check it is genuine, see *Verify your download* in the README. Right-click it › **Extract All…** to somewhere you can save files (Documents or Desktop, not Program Files), open the `BranchReportConsolidator` folder and double-click `BranchReportConsolidator.exe` (shown as `BranchReportConsolidator`, type **Application**, if Windows hides file endings). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the app isn't code-signed, and it asks only the first time. Keep the files in that folder together.
 
 **From the code (Windows, Mac or Linux):**
 
@@ -79,9 +79,11 @@ File-level problems (wrong week, old template, missing file) have no cell to sho
 | Held for review | The row is shown but not counted until you decide |
 | Warning | Counted, but worth a look (for example, wastage above 3% of sales). Food-safety incidents and serious incidents with no action are marked for the area manager |
 
-## 5. Build the outputs
+## 5. The outputs
 
-Press **Build all three**, or one button at a time. Everything goes to the **Reports to** folder (by default `reports` inside this week's folder).
+**Validate builds everything in the same step:** the exceptions report, the consolidated workbook, every outlet's note, the flash deck and the follow-up tracker, all from the same run. The buttons **Open workbook**, **Open outlet notes** and **Open flash deck** only open them. Everything goes to the **Reports to** folder (by default `reports` inside this week's folder).
+
+**They can't fall out of step.** The line under the buttons says **✓ Outputs up to date (run …)**. If anything they depend on changes afterwards (an outlet resends a file, you save decisions in the workbook, edit `targets.xlsx` or change a setting), within a few seconds it turns red and says what changed. You don't have to act on it: pressing any Open button or **Email branches** validates again and rebuilds everything first, so nothing is ever opened or emailed from out-of-date results. **Rebuild all** does it on demand. If one of the outputs is open in Excel, Word or PowerPoint, the app refuses and changes nothing until you close it, so you never end up with half the files updated.
 
 | File | Use it to |
 | --- | --- |
@@ -92,7 +94,7 @@ Press **Build all three**, or one button at a time. Everything goes to the **Rep
 
 ## 6. Decide on held rows
 
-**In the app (quickest).** Select a held row on the **Exceptions** tab. Under the viewer, press **Accept (count it as entered)** or **Reject (leave it out)**, and confirm. The app records the decision in this week's consolidated workbook (the same HQ decision column described below), validates again and rebuilds the workbook, so the totals, colours and Decisions log update straight away. **Clear decision** undoes it. Every decision made in the app is also written to `hq_decisions_log.csv` in the reports folder: when, by whom (your Windows login), which file, sheet and row, the decision and the one before it, and the row's values fingerprint. If the workbook or exceptions report is open in Excel, the app refuses and records nothing; close it and try again. Only held rows in files that are consolidated take a decision; blocking files must be resent by the outlet.
+**In the app (quickest).** Select a held row on the **Exceptions** tab. Under the viewer, press **Accept (count it as entered)** or **Reject (leave it out)**, and confirm. The app records the decision in this week's consolidated workbook (the same HQ decision column described below), validates again and rebuilds everything downstream: the exceptions report, the workbook, every outlet note, the deck and the follow-up tracker, so the totals, colours and Decisions log update straight away. If that outlet's email for this week was already made, the app offers to make it again with the updated note; the earlier draft is replaced (kept in `superseded/` for `.eml`, or moved to Deleted Items in Outlook) so the old note can't be sent by mistake. **Clear decision** undoes it. Every decision made in the app is also written to `hq_decisions_log.csv` in the reports folder: when, by whom (your Windows login), which file, sheet and row, the decision and the one before it, and the row's values fingerprint. If any output (the workbook, exceptions report, a note or the deck) is open in Excel, Word or PowerPoint, the app refuses and records nothing; close it and try again. Only held rows in files that are consolidated take a decision; blocking files must be resent by the outlet.
 
 **In Excel.**
 
@@ -100,7 +102,7 @@ Press **Build all three**, or one button at a time. Everything goes to the **Rep
 2. In **HQ decision**, choose:
    - **Accept** to count the row as entered (for example, you've confirmed a genuine 17-hour shift).
    - **Reject** to leave it out.
-3. Save and close the workbook, keeping its name and folder. Then press **Validate** again, and **Build all three**.
+3. Save and close the workbook, keeping its name and folder. The app notices within a few seconds and marks the outputs out of date; press **Validate** (or any Open button) and every output is rebuilt with your decisions.
 
 Some held rows can't be accepted. A quantity typed as text ("2kg") or an unknown item code has no number to count, so it stays held until the outlet fixes it; the note tells the outlet how. If an outlet resends a file and a row has changed, your earlier decision on that row is ignored, so it's never applied to the wrong figure.
 
@@ -127,6 +129,8 @@ Press **Email branches** to email every branch, each with its Word note attached
 - to a real-looking address: placeholder addresses such as the examples' `@kopi-co.example` are never sent, so the examples stay drafts;
 - once per branch per week: pressing the button again never sends a second copy.
 
+Making the emails again (after a decision or a resent file) replaces this app's earlier unsent drafts for those branches, so only the up-to-date note can go out. Emails always attach notes from the latest run: if anything changed, the app validates and rebuilds first.
+
 Everything else goes into your Outlook **Drafts** folder (or `.eml` files in `email_drafts_<date>`): check each one, then press Send. Every email, sent or drafted, is recorded in **`email_log.csv`** in the reports folder with the run ID and who ran it. Addresses come from the **Manager email** column of `outlet_master.xlsx`. To stop automatic sending, untick **Send clean branches' emails automatically** in Settings; to email only branches that must act, untick **Also email branches with nothing to fix**.
 
 ### Targets for each branch
@@ -136,11 +140,11 @@ Targets are set by HQ, branch by branch. The app only suggests them.
 1. Validate a week, then press **Targets sheet...** on the Follow-up tab. It writes `targets.xlsx` in the data folder.
 2. The **grey** columns are the app's suggestion: each branch's own average over its last 8 usable weeks. They are never used as targets.
 3. Type HQ's target in the **HQ target** column next to each suggestion (copy the suggestion across, or set your own), and fill in **Set by** and **Set on**. Wastage and food cost targets are a maximum; sales per labour hour is a minimum. Leave a cell blank for no target.
-4. Save, close and Validate again. Each note now shows the target and whether it was met, this week and over the last 8 weeks.
+4. Save and close. The app marks the outputs out of date; the next Validate, Open or Email rebuilds the notes with the targets. Each note now shows the target and whether it was met, this week and over the last 8 weeks.
 
 Pressing **Targets sheet...** again refreshes the suggestions and keeps everything HQ typed. Entries that aren't numbers, are out of range or name an unknown outlet are ignored and listed in the log. Every run fingerprints `targets.xlsx` and logs each target that changed since the last run.
 
-When a branch resends, save the new file over the old one in `outlet_files` and press Validate. The tracker counts the resend (Versions) and records when the problem cleared.
+When a branch resends, save the new file over the old one in `outlet_files`. The app flags it within seconds; press Validate (or just carry on: the next Open or Email refreshes everything). The tracker counts the resend (Versions) and records when the problem cleared.
 
 **Received time.** A file is late if it was received after the deadline. By default "received" is the **Submitted on** date and time on the file's Cover. If your files are saved straight from email or a shared drive, set **Received time comes from** to **file** to use the time the file was saved into the folder instead.
 

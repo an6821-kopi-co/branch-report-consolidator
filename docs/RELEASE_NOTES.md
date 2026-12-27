@@ -1,10 +1,18 @@
-## Branch Report Consolidator v1.2.1
+## Branch Report Consolidator v1.2.2
 
 Checks every branch's weekly Excel report against your business rules, consolidates what can be trusted, chases what's late or wrong, writes each branch a note saying exactly what to fix and how it is doing against its targets, and builds the meeting deck.
 
-### What's new in v1.2.1
+### What's new in v1.2.2
 
-- Tidier top bar: **About / verify** sits under **Generate sample data**, with the three app-level buttons the same width. Nothing else changed.
+- **Everything downstream updates itself.** Validate now builds every output in one step: the exceptions report, the consolidated workbook, every outlet's note, the flash deck and the follow-up tracker. An Accept or Reject in the app rebuilds all of them, not just the workbook.
+- **Nothing can go out stale.** The app watches what the results depend on (outlet files, decisions saved in the workbook, `targets.xlsx`, settings) and says within seconds when the outputs are out of date, and what changed. Opening an output or emailing branches refreshes everything first; it never opens or attaches an out-of-date file.
+- **No old drafts left behind.** Making the emails again replaces the app's earlier unsent draft for that outlet (kept on record), so after a decision only the updated note can be sent. After a decision on an outlet that already had an email this week, the app offers to make it again.
+- **All or nothing.** If any output is open in Excel, Word or PowerPoint, the app refuses and changes nothing until it is closed.
+- The buttons are now **Open workbook**, **Open outlet notes**, **Open flash deck** and **Rebuild all**. No change to any rule or threshold.
+
+### New in v1.2.1
+
+- Tidier top bar: **About / verify** sits under **Generate sample data**.
 
 ### New in v1.2.0
 
@@ -15,12 +23,12 @@ Checks every branch's weekly Excel report against your business rules, consolida
 
 ### Download and run (Windows, no Python needed)
 
-1. Under **Assets** below, click **BranchReportConsolidator-v1.2.1-windows.zip** (about 69 MB). Not "Source code": that is the raw code and needs Python.
-2. **Check it is genuine (one minute):** in PowerShell in your Downloads folder, run `Get-FileHash .\BranchReportConsolidator-v1.2.1-windows.zip`. The hash must match the zip's line in the table at the end of these notes. If it doesn't, delete it and download again.
+1. Under **Assets** below, click **BranchReportConsolidator-v1.2.2-windows.zip** (about 69 MB). Not "Source code": that is the raw code and needs Python.
+2. **Check it is genuine (one minute):** in PowerShell in your Downloads folder, run `Get-FileHash .\BranchReportConsolidator-v1.2.2-windows.zip`. The hash must match the zip's line in the table at the end of these notes. If it doesn't, delete it and download again.
 3. Right-click the downloaded zip › **Extract All…** › **Extract**. Documents or Desktop is fine; avoid Program Files.
 4. Open the extracted **BranchReportConsolidator** folder and double-click **BranchReportConsolidator.exe**. If Windows hides file endings, it shows as **BranchReportConsolidator** with type **Application**. The README.txt beside it repeats these steps.
 5. If Windows says "Windows protected your PC", click **More info › Run anyway**. The app isn't code-signed; Windows asks only the first time.
-6. It opens on an example week. Press **Validate**, look through the tabs, then press **Build all three**. Keep the files in the folder together: the app reads its rules (config.yaml) and the examples from there.
+6. It opens on an example week. Press **Validate**, look through the tabs, then **Open workbook**, **Open outlet notes** or **Open flash deck** (Validate has built them all). Keep the files in the folder together: the app reads its rules (config.yaml) and the examples from there.
 
 **Mac** (the .exe is Windows-only, so the app runs from the code):
 

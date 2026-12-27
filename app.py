@@ -34,6 +34,8 @@ from tkinter import filedialog, messagebox, ttk
 
 import generate_data
 import gui_logic
+import mailer
+import outputs
 import template
 import validate
 
@@ -118,6 +120,7 @@ class App(tk.Tk):
         self.bind("<Control-r>", lambda e: self.run_validation())
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(100, self._poll)
+        self.after(3000, self._watch_inputs)
 
     # ---------- layout ----------
     def _style(self):
@@ -176,11 +179,19 @@ class App(tk.Tk):
         ttk.Separator(actions, orient="vertical").pack(side="left", fill="y", padx=10)
         # Outputs: switched on once a validation has run
         self.out_btns = {}
-        for kind, text in (("workbook", "Consolidated workbook"), ("notes", "Outlet notes (Word)"),
-                           ("deck", "Flash deck (PowerPoint)"), ("all", "Build all three")):
+        # Validate builds all of them; a decision, a resent file, new targets or settings rebuild them again,
+        # so these buttons only open them (refreshing first if anything changed since the last run)
+        for kind, text in (("workbook", "Open workbook"), ("notes", "Open outlet notes"),
+                           ("deck", "Open flash deck"), ("all", "Rebuild all")):
             b = ttk.Button(actions, text=text, state="disabled", command=lambda k=kind: self.build(k))
             b.pack(side="left", padx=2)
             self.out_btns[kind] = b
+        # Freshness line on its own row, full width, so a long "out of date" reason is never cut off
+        fresh = ttk.Frame(self, padding=(12, 0, 12, 4))
+        fresh.pack(fill="x")
+        self.fresh_var = tk.StringVar(value="")
+        self.fresh_label = ttk.Label(fresh, textvariable=self.fresh_var, foreground="#2E7D32")
+        self.fresh_label.pack(side="left")
 
         prog = ttk.Frame(self, padding=(12, 0))
         prog.pack(fill="x")
@@ -445,7 +456,7 @@ class App(tk.Tk):
 
     def decide(self, decision: str):
         """Accept / Reject / clear from the viewer: HQ confirms, then the app records it, re-validates and
-        rebuilds the consolidated workbook, so the totals and the audit trail move together."""
+        rebuilds every output (workbook, notes, deck, tracker), so nothing downstream lags the decision."""
         if self.busy or not self.iv_current:
             return
         e, iv = self.iv_current
@@ -455,23 +466,18 @@ class App(tk.Tk):
         if not messagebox.askyesno("Confirm HQ decision", (
                 f"{iv.title}\n{iv.rule}\n{iv.detail}\n\n{what}.\n\n"
                 f"Recorded under your login ({validate.run_user()}) in the consolidated workbook's Decisions log "
-                "and in hq_decisions_log.csv. If the outlet later changes this row, the decision is ignored.\n\n"
-                "Go ahead?")):
+                "and in hq_decisions_log.csv. The workbook, outlet notes, deck and tracker are rebuilt with it. "
+                "If the outlet later changes this row, the decision is ignored.\n\nGo ahead?")):
             return
         key = (e.file, e.sheet, e.row, e.error)
         v, out_dir = self.validator, Path(self.out_dir.get())
-        self._set_busy(True, "Recording the decision and validating again...")
+        self._set_busy(True, "Recording the decision, validating again and rebuilding the outputs...")
 
         def work():
             try:
                 v2, path, wb = gui_logic.record_decision(
                     v, out_dir, e, decision, lambda d, n, msg: self.q.put(("progress", d, n, msg)))
-                try:
-                    fu = gui_logic.follow_up(v2, Path(self.folder.get()), out_dir)
-                except Exception:
-                    logging.getLogger("kopi").error("Follow-up tracker failed:\n%s", traceback.format_exc())
-                    fu = None
-                self.q.put(("decided", v2, path, fu, key, decision))
+                self.q.put(("decided", v2, path, getattr(v2, "follow_up", None), key, decision))
             except PermissionError as ex:
                 self.q.put(("refused", str(ex)))
             except Exception as ex:
@@ -534,6 +540,11 @@ class App(tk.Tk):
         if self.busy or not self.validator:
             return
         v, out_dir = self.validator, Path(self.out_dir.get())
+        ok, why = gui_logic.outputs_current(v, Path(self.folder.get()), out_dir)
+        if not ok:                                   # never email from results or notes that are out of date
+            self._set_busy(True, f"Before emailing: {why}. Validating again and rebuilding the outputs...")
+            self._start_full_run(Path(self.folder.get()), v.week_end, out_dir, then="email")
+            return
         self._set_busy(True, "Preparing emails...")
 
         def prepare():
@@ -674,8 +685,7 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("Settings not saved", f"{type(e).__name__}: {e}")
             return
-        self.status.set("Deadline and email settings saved. They apply from the next Validate.")
-        messagebox.showinfo("Settings saved", f"Saved to {self.rules_file()}. Validate again to apply them.")
+        self._rerun_after_settings("Deadline and email settings")
 
     def _build_log(self):
         f = ttk.Frame(self.tabs, padding=8)
@@ -775,7 +785,8 @@ class App(tk.Tk):
                 import insights
                 path = insights.make_targets_sheet(v)
                 self.q.put(("built", f"Targets sheet ready: {path}. Grey = suggestion; type HQ's targets "
-                                     "next to them, save, then validate again.", [path]))
+                                     "next to them and save. The app notices the change and refreshes the notes "
+                                     "before anything uses them.", [path]))
             except Exception as e:
                 logging.getLogger("kopi").error("Targets sheet failed:\n%s", traceback.format_exc())
                 self.q.put(("failed", f"{type(e).__name__}: {e}"))
@@ -798,18 +809,19 @@ class App(tk.Tk):
             messagebox.showerror("Week ending", str(e))
             return
         folder, out_dir = Path(self.folder.get()), Path(self.out_dir.get())
-        self._set_busy(True, f"Validating week ending {week:%d %b %Y}...")
+        self._set_busy(True, f"Validating week ending {week:%d %b %Y} and building the outputs...")
+        self._start_full_run(folder, week, out_dir)
 
+    def _start_full_run(self, folder: Path, week, out_dir: Path, then=None):
+        """Validate and rebuild every output in one step (gui_logic.full_run), on the worker thread.
+        `then`: what to do once the results are on screen ("email", or an output kind to open)."""
         def work():
             try:
-                v, path = gui_logic.run_validation(
+                v, path, fu = gui_logic.full_run(
                     folder, week, out_dir, lambda d, n, msg: self.q.put(("progress", d, n, msg)))
-                try:
-                    fu = gui_logic.follow_up(v, folder, out_dir)
-                except Exception:                     # the tracker must never stop the week's results
-                    logging.getLogger("kopi").error("Follow-up tracker failed:\n%s", traceback.format_exc())
-                    fu = None
-                self.q.put(("validated", v, path, fu))
+                self.q.put(("validated", v, path, fu, then))
+            except PermissionError as e:
+                self.q.put(("refused", str(e)))
             except Exception as e:  # shown to the user, logged in full
                 logging.getLogger("kopi").error("Validation failed:\n%s", traceback.format_exc())
                 self.q.put(("failed", f"{type(e).__name__}: {e}"))
@@ -846,9 +858,15 @@ class App(tk.Tk):
                     self.progress.configure(maximum=max(total, 1), value=done)
                     self.status.set(text)
                 elif kind == "validated":
-                    self._show_results(msg[1], msg[2])
+                    then = msg[4] if len(msg) > 4 else None
+                    self._show_results(msg[1], msg[2], keep_filters=then is not None)
                     self.fill_followup(msg[3])
                     self.fill_patterns(msg[1])
+                    self._mark_fresh()
+                    if then == "email":
+                        self.draft_emails()
+                    elif then in ("workbook", "notes", "deck"):
+                        self._open(self._output_path(then))
                 elif kind == "decided":
                     _, v2, path, fu, key, decision = msg
                     self._show_results(v2, path, keep_filters=True)
@@ -858,10 +876,23 @@ class App(tk.Tk):
                     e = next((x for x in v2.exceptions if (x.file, x.sheet, x.row, x.error) == key), None)
                     outcome = (e.resolution if e and e.resolution else
                                ("Decision cleared" if not decision else "Decision recorded"))
-                    self.status.set(f"{key[0]} {key[1]} row {key[2]}: {outcome}. Totals, the workbook and the "
-                                    "Decisions log are updated.")
+                    self._mark_fresh()
+                    self.status.set(f"{key[0]} {key[1]} row {key[2]}: {outcome}. Totals, the workbook, every outlet "
+                                    "note, the deck and the tracker are updated.")
+                    outlet = e.outlet if e else ""
+                    if outlet and outlet in mailer.emailed_this_week(Path(self.out_dir.get()), v2.week_end):
+                        # its email was made before this decision: offer the updated one now (HQ still confirms
+                        # any sending; the earlier draft is replaced, so the old note can't go out by mistake)
+                        if messagebox.askyesno("Update this outlet's email?", (
+                                f"{outlet}'s email for this week was made before this decision, so it carries the "
+                                "old note.\n\nMake the emails again now? The earlier draft is replaced (kept on "
+                                "record) and you confirm anything that would be sent.")):
+                            self.draft_emails()
+                        else:
+                            self.status.set(self.status.get() + f" {outlet}'s earlier email draft is out of date: "
+                                            "press Email branches (Follow-up tab) before sending it.")
                 elif kind == "refused":
-                    self._set_busy(False, "Decision not recorded: a file is open in Excel.")
+                    self._set_busy(False, "Nothing changed: an output is open in Office.")
                     messagebox.showwarning("Close the file first", msg[1])
                     self.show_issue()
                 elif kind == "confirm_email":
@@ -1063,29 +1094,51 @@ class App(tk.Tk):
         tree.heading(col, command=lambda: App._sort(tree, col, not reverse))
 
     # ---------- outputs ----------
+    def _output_path(self, kind: str) -> Path:
+        import deck
+        out, week = Path(self.out_dir.get()), self.validator.week_end
+        return {"workbook": outputs.consolidated_path(out, week), "deck": deck.deck_path(out, week),
+                "notes": out / f"notes_{week:%Y%m%d}"}[kind]
+
     def build(self, kind: str):
+        """Open an output, refreshing everything first if any input changed since the last run.
+        'all' rebuilds everything from scratch (validate again included)."""
         if self.busy or not self.validator:
             return
         v, folder, out_dir = self.validator, Path(self.folder.get()), Path(self.out_dir.get())
-        kinds = ["workbook", "notes", "deck"] if kind == "all" else [kind]
-        self._set_busy(True, f"Building {', '.join(kinds)}...")
+        ok, why = gui_logic.outputs_current(v, folder, out_dir)
+        if kind == "all" or not ok:
+            self._set_busy(True, ("Rebuilding everything..." if kind == "all" else
+                                  f"{why[0].upper() + why[1:]}: validating again and rebuilding the outputs..."))
+            self._start_full_run(folder, v.week_end, out_dir, then=None if kind == "all" else kind)
+            return
+        self._open(self._output_path(kind))
 
-        def work():
-            try:
-                opened = []
-                for i, k in enumerate(kinds):
-                    self.q.put(("progress", i, len(kinds), f"Building {k}..."))
-                    opened.append(gui_logic.build_output(k, v, folder, out_dir))
-                self.q.put(("progress", len(kinds), len(kinds), "Done"))
-                msg = "Built: " + ", ".join(p.name for p in opened)
-                if "workbook" in kinds:
-                    msg += ".  To decide on held rows: fill the HQ decision column, save, then Validate again."
-                self.q.put(("built", msg, opened if kind != "all" else [out_dir]))
-            except Exception as e:
-                logging.getLogger("kopi").error("Building %s failed:\n%s", kind, traceback.format_exc())
-                self.q.put(("failed", f"{type(e).__name__}: {e}"))
+    def _mark_fresh(self):
+        v = self.validator
+        if v is None:
+            return
+        self.fresh_var.set(f"\u2713 Outputs up to date (run {v.run_id}, {dt.datetime.now():%H:%M})")
+        self.fresh_label.configure(foreground="#2E7D32")
+        self._stale_shown = False
 
-        threading.Thread(target=work, daemon=True).start()
+    def _watch_inputs(self):
+        """Every few seconds: has anything the results depend on changed since the last run (a resent file,
+        targets.xlsx, settings, decisions saved in the workbook)? Then say so. Any action that uses the outputs
+        refreshes them first, so this is a heads-up, not a step HQ must remember."""
+        try:
+            if self.validator is not None and not self.busy:
+                ok, why = gui_logic.outputs_current(self.validator, Path(self.folder.get()), Path(self.out_dir.get()))
+                if not ok:
+                    self.fresh_var.set(f"\u26a0 Out of date: {why}. Press Validate, or just carry on: "
+                                       "emails and the Open buttons refresh everything first")
+                    self.fresh_label.configure(foreground="#B3261E")
+                    if not getattr(self, "_stale_shown", False):
+                        logging.getLogger("kopi").info("Results out of date: %s", why)
+                        self._stale_shown = True
+        except Exception:
+            pass
+        self.after(3000, self._watch_inputs)
 
     # ---------- settings ----------
     def load_thresholds(self):
@@ -1110,8 +1163,16 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("Thresholds not saved", f"{type(e).__name__}: {e}")
             return
-        self.status.set("Thresholds saved. They apply from the next run.")
-        messagebox.showinfo("Thresholds saved", f"Saved to {self.rules_file()}. Run Validate again to apply them.")
+        self._rerun_after_settings("Thresholds")
+
+    def _rerun_after_settings(self, what: str):
+        """New settings change the results, so validate again (and rebuild everything) straight away."""
+        if self.validator is not None and not self.busy:
+            self._set_busy(True, f"{what} saved to {self.rules_file().name}. Validating again with them and "
+                                 "rebuilding the outputs...")
+            self._start_full_run(Path(self.folder.get()), self.validator.week_end, Path(self.out_dir.get()))
+        else:
+            self.status.set(f"{what} saved to {self.rules_file().name}. They apply from the next Validate.")
 
     # ---------- sample data ----------
     def open_generator(self):
@@ -1299,10 +1360,11 @@ def selftest() -> int:
         try:
             week = gui_logic.available_weeks(folder)[0]
             out = Path(tempfile.mkdtemp(prefix="selftest_"))
-            v, _ = gui_logic.run_validation(folder, week, out)
-            built = [gui_logic.build_output(k, v, folder, out) for k in ("workbook", "notes", "deck")]
+            v, _, fu = gui_logic.full_run(folder, week, out)          # validate + every output, as Validate does
+            built = [k for k in gui_logic.OUTPUT_KINDS if gui_logic.outputs_current(v, folder, out)[0]]
+            if len(built) != len(gui_logic.OUTPUT_KINDS):
+                raise RuntimeError("outputs not up to date after a full run")
             template.build_template(folder, out / "template.xlsx")
-            fu = gui_logic.follow_up(v, folder, out)
             import mailer
             _, drafts, _ = mailer.make_drafts(v, out, mode="eml")
             lines.append(f"OK   {sub}: {len(v.files)} files, {len(v.exceptions)} exceptions, "

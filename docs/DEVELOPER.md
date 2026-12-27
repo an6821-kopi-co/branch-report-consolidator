@@ -53,7 +53,7 @@ The consolidated workbook, the outlet notes and the flash deck appear as greyed-
 
 ## Outputs
 
-After a validation, three buttons build what HQ takes away. **Build all three** does them in one go. Everything goes to the reports folder, and none of it changes an outlet's file.
+Every validation (`gui_logic.full_run`) builds all of them, plus the exceptions report and the follow-up tracker, from the same run, and writes `outputs_<YYYYMMDD>.json`: the run ID and the size and modified time of every input (outlet files, masters, POS exports, `targets.xlsx`, the settings file, the consolidated workbook). `gui_logic.outputs_current` compares that stamp with the folder; the app checks every 3 seconds and shows "Out of date: …", and any Open button, **Email branches** or **Rebuild all** runs `full_run` first when it is stale. `full_run` refuses (nothing changed) while any output is open in Office. Each notes folder also has a `.built_from` stamp, so `mailer.plan` never attaches a note older than the latest run. None of it changes an outlet's file.
 
 | Output | File | What's in it |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ After a validation, three buttons build what HQ takes away. **Build all three** 
 **HQ decisions close the loop.**
 1. Open the consolidated workbook and filter Status = Held for review.
 2. Choose Accept or Reject in HQ decision, and save.
-3. Validate again: the app reads the decisions back from the workbook.
+3. The app sees the saved workbook as a changed input; the next Validate, Open or Email reads the decisions back and rebuilds everything. (In the app, Accept / Reject does all three steps at once.)
 
 **How a decision is applied:**
 - **Accept** counts a row only if its values can be counted. HQ can vouch for a 17-hour shift or an out-of-week date, but can't turn "2kg" or an unknown item into a cost; those stay held until the outlet fixes them.

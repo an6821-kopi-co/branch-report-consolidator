@@ -34,7 +34,7 @@ README_TXT = """Branch Report Consolidator {version}
 1. Double-click {exe}.
    Windows may say "Windows protected your PC" because the app isn't code-signed (signing costs money).
    Click "More info", then "Run anyway". It only happens the first time.
-2. The app opens on an example week. Press Validate, look through the tabs, then press "Build all three".
+2. The app opens on an example week. Press Validate, look through the tabs, then "Open workbook", "Open outlet notes" and "Open flash deck" (Validate builds them all).
 3. "Open an example" switches between the cafe chain (Kopi & Co) and the mini-mart chain (GreenBasket).
 4. To use your own data, press Browse next to "Input folder". USER_GUIDE.md explains the folder layout.
 

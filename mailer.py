@@ -61,6 +61,7 @@ class Draft:
     attachment: Path | None
     sent: bool = False            # True once Outlook has sent it
     note: str = ""                # why it is a draft rather than sent, when it could have been sent
+    ref: str = ""                 # outlet|week: a later run replaces the draft with the same ref
 
 
 class _Keep(dict):
@@ -84,7 +85,8 @@ def kind_for(status: str, issues: list[str], overdue: bool, cfg: dict) -> str | 
 
 
 def plan(v, out_dir: Path, now: dt.datetime | None = None) -> list[Draft]:
-    """One draft per branch that needs one this week. Builds the branch notes first if they aren't there."""
+    """One draft per branch that needs one this week. Builds the branch notes first if they aren't there, or if
+    they were built from an earlier run or older targets, so an email never carries an out-of-date note."""
     now = now or dt.datetime.now()
     cfg, em = v.cfg, v.cfg["email"]
     due = validate.deadline(cfg, v.week_end)
@@ -103,7 +105,7 @@ def plan(v, out_dir: Path, now: dt.datetime | None = None) -> list[Draft]:
         if not kind:
             continue
         note = notes_dir / f"{code}_{v.week_end:%Y%m%d}.docx" if kind != "missing" else None
-        need_notes |= bool(note and not note.exists())
+        need_notes |= bool(note and (not note.exists() or not outputs.notes_current(v, out_dir)))
         values = {"company": cfg["company"], "outlet": code, "outlet_name": m.get("Outlet name") or code,
                   "manager": m.get("Manager") or "Outlet Manager", "week": f"{v.week_end:%d %b %Y}",
                   "deadline": f"{due:%a %d %b, %H:%M}", "resend_by": f"{resend_by:%a %d %b}",
@@ -113,7 +115,8 @@ def plan(v, out_dir: Path, now: dt.datetime | None = None) -> list[Draft]:
         values["hq_name"] = fill(em.get("hq_name", "{company} HQ"), values)
         subject = fill((em.get("subjects") or {}).get(kind, "{company}: weekly report for w/e {week}"), values)
         body = fill((em.get("bodies") or {}).get(kind, "Please see the attached note.\n\n{hq_name}"), values)
-        drafts.append(Draft(code, kind, str(m.get("Manager email") or ""), subject, body.strip() + "\n", note))
+        drafts.append(Draft(code, kind, str(m.get("Manager email") or ""), subject, body.strip() + "\n", note,
+                            ref=f"{code}|{v.week_end:%Y-%m-%d}"))
     if need_notes:
         outputs.build_notes(v, out_dir)
     return drafts
@@ -129,8 +132,28 @@ def outlook_available() -> bool:
         return False
 
 
+def _retire_old_eml(folder: Path, outlets: set[str]) -> list[str]:
+    """An earlier draft for the same outlet and week (e.g. KC34_provisional.eml, before HQ accepted the held row)
+    must not sit next to the new one, where it could be sent by mistake. It is moved, not deleted, to
+    superseded/ with the time it was replaced, so what was drafted before stays on record."""
+    moved = []
+    if not folder.exists():
+        return moved
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    for p in folder.glob("*.eml"):
+        outlet = p.stem.split("_", 1)[0]
+        if outlet in outlets:
+            dest = folder / "superseded" / f"{p.stem}_replaced-{stamp}.eml"
+            dest.parent.mkdir(exist_ok=True)
+            p.replace(dest)
+            moved.append(p.name)
+            log.info("Earlier draft %s replaced; kept in %s", p.name, dest.parent.name)
+    return moved
+
+
 def _write_eml(drafts: list[Draft], folder: Path) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
+    _retire_old_eml(folder, {d.outlet for d in drafts})
     paths = []
     for d in drafts:
         msg = EmailMessage()
@@ -153,9 +176,15 @@ def _write_outlook(drafts: list[Draft], send: set[str] | None = None) -> int:
     import win32com.client
     app = win32com.client.Dispatch("Outlook.Application")
     send = send or set()
+    _retire_old_outlook(app, {d.ref for d in drafts if d.ref})
     for d in drafts:
         mail = app.CreateItem(0)                         # 0 = mail item
         mail.To, mail.Subject, mail.Body = d.to, d.subject, d.body
+        if d.ref:                                        # lets a later run find and replace this draft
+            try:
+                mail.UserProperties.Add(REF_PROPERTY, 1).Value = d.ref     # 1 = text
+            except Exception:
+                pass
         if d.attachment and d.attachment.exists():
             mail.Attachments.Add(str(d.attachment.resolve()))
         if d.outlet in send:
@@ -164,6 +193,35 @@ def _write_outlook(drafts: list[Draft], send: set[str] | None = None) -> int:
         else:
             mail.Save()                                  # into Drafts for HQ to check
     return len(drafts)
+
+
+REF_PROPERTY = "BranchReportRef"
+
+
+def _retire_old_outlook(app, refs: set[str]) -> int:
+    """Drafts this app saved earlier for the same outlet and week (tagged with REF_PROPERTY) are out of date once
+    the outlet's results change, so they go to Deleted Items (recoverable) before the new draft is saved. Only
+    the app's own unsent drafts are touched: nothing HQ wrote, and nothing already sent."""
+    if not refs:
+        return 0
+    n = 0
+    try:
+        items = app.GetNamespace("MAPI").GetDefaultFolder(16).Items          # 16 = Drafts
+        old = []
+        for i in range(items.Count, 0, -1):
+            try:
+                prop = items.Item(i).UserProperties.Find(REF_PROPERTY)
+                if prop is not None and prop.Value in refs:
+                    old.append(items.Item(i))
+            except Exception:
+                continue
+        for m in old:
+            log.info("Earlier Outlook draft replaced (moved to Deleted Items): %s", m.Subject)
+            m.Delete()
+            n += 1
+    except Exception as e:                               # never block the new drafts over the clean-up
+        log.warning("Couldn't check Outlook Drafts for earlier versions (%s). Delete old drafts by hand.", e)
+    return n
 
 
 # ---------- automatic sending for clean branches: guardrails and the email log ----------
@@ -183,6 +241,15 @@ def already_sent(out_dir: Path, week: dt.date) -> set[str]:
     with p.open(newline="", encoding="utf-8-sig") as fh:
         return {r["Outlet"] for r in csv.DictReader(fh) if r.get("Week ending") == f"{week:%Y-%m-%d}"
                 and r.get("Result") == "Sent"}
+
+
+def emailed_this_week(out_dir: Path, week: dt.date) -> set[str]:
+    """Outlets that already have an email (sent or drafted) for this week in the log."""
+    p = email_log_path(out_dir)
+    if not p.exists():
+        return set()
+    with p.open(newline="", encoding="utf-8-sig") as fh:
+        return {r["Outlet"] for r in csv.DictReader(fh) if r.get("Week ending") == f"{week:%Y-%m-%d}"}
 
 
 def send_check(d: Draft, cfg: dict, sent_before: set[str]) -> str:

@@ -46,7 +46,7 @@ from openpyxl.styles import Font, PatternFill
 # Packaged as a Windows .exe (PyInstaller), the app lives next to its config.yaml and examples, which stay
 # outside the .exe so HQ can still edit the rules.
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 # HQ inputs besides the outlet files, recorded (with a content fingerprint) for every run
 HQ_INPUTS = ("item_master.xlsx", "outlet_master.xlsx", "recipes.xlsx", "POS_export_*.xlsx", "POS_items_*.xlsx",
              "targets.xlsx")
@@ -199,6 +199,26 @@ def read_table(ws) -> tuple[list[str], list[dict]]:
         out.append(d)
     return headers, out
 
+_TABLES: dict = {}
+
+
+def hq_table(path: Path, sheet: str | None = None) -> tuple[list, list[dict]]:
+    """read_table for HQ's own files (POS exports, masters, recipes), cached by size and modified time: the
+    follow-up tracker and the trend charts re-validate earlier weeks, and the POS item export alone takes
+    seconds to read. A changed file is read again. Callers must not change the rows they get."""
+    st = Path(path).stat()
+    key = (str(path), sheet, st.st_size, st.st_mtime)
+    if key not in _TABLES:
+        wb = load_workbook(path, read_only=True)
+        try:
+            _TABLES[key] = read_table(wb[sheet] if sheet else wb.active)
+        finally:
+            wb.close()
+        if len(_TABLES) > 64:
+            _TABLES.pop(next(iter(_TABLES)))
+    return _TABLES[key]
+
+
 
 class Validator:
     def __init__(self, folder: Path, week_end: dt.date, scope: set[str] | None = None,
@@ -233,14 +253,14 @@ class Validator:
 
     # ---------- inputs HQ already holds ----------
     def _load_master(self, name: str, key: str) -> dict:
-        _, rows = read_table(load_workbook(self.folder / name, read_only=True).active)
+        _, rows = hq_table(self.folder / name)
         return {r[key]: r for r in rows}
 
     def _load_pos(self) -> dict[tuple[str, dt.date], float]:
         """POS export(s) in the folder -> {(outlet, date): net sales} for the run week only."""
         pos = {}
         for p in self.folder.glob("POS_export_*.xlsx"):
-            _, rows = read_table(load_workbook(p, read_only=True).active)
+            _, rows = hq_table(p)
             for r in rows:
                 d = as_date(r["Date"])
                 if d in self.week:
@@ -248,7 +268,7 @@ class Validator:
         return pos
 
     def _load_recipes(self) -> dict[str, list[tuple[str, float, str]]]:
-        _, rows = read_table(load_workbook(self.folder / "recipes.xlsx", read_only=True)["Recipes"])
+        _, rows = hq_table(self.folder / "recipes.xlsx", "Recipes")
         rec = {}
         for r in rows:
             rec.setdefault(r["Menu code"], []).append((r["Item code"], float(r["Quantity"]), r["Unit"]))
@@ -258,7 +278,7 @@ class Validator:
         """Product mix for the run week -> {outlet: {menu code: (menu item, qty sold)}}."""
         mix = {}
         for p in self.folder.glob("POS_items_*.xlsx"):
-            _, rows = read_table(load_workbook(p, read_only=True).active)
+            _, rows = hq_table(p)
             for r in rows:
                 if as_date(r["Date"]) in self.week:
                     o = mix.setdefault(r["Outlet code"], {})

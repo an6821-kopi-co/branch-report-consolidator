@@ -49,18 +49,19 @@ def test_window_runs_a_validation(tmp_path, monkeypatch):
         a.fill_exceptions()
         assert all(a.ex_tree.item(i, "values")[5] == "Blocking" for i in a.ex_tree.get_children())
 
-        # outputs: all three from the button, opened with the default program (stubbed here)
-        opened = []
-        monkeypatch.setattr(app, "open_path", lambda p: opened.append(p))
-        assert str(a.out_btns["all"]["state"]) == "normal"
-        a.build("all")
-        t = time.time()
-        while a.busy and time.time() - t < 180:
-            pump(0.2)
+        # Validate builds every output in the same step; the buttons only open them
         out = Path(a.out_dir.get())
         assert (out / "consolidated_20261122.xlsx").exists() and (out / "flash_deck_20261122.pptx").exists()
         assert len(list((out / "notes_20261122").glob("*.docx"))) == 40
-        assert opened == [out]
+        assert app.gui_logic.outputs_current(a.validator, tmp_path, out)[0]
+        assert "up to date" in a.fresh_var.get()
+        opened = []
+        monkeypatch.setattr(app, "open_path", lambda p: opened.append(p))
+        assert str(a.out_btns["notes"]["state"]) == "normal"
+        run_id = a.validator.run_id
+        a.build("notes")                                        # current: opens, no rebuild
+        pump(0.3)
+        assert opened == [out / "notes_20261122"] and a.validator.run_id == run_id
         assert not errors[1:], errors
 
         # an HQ decision in the workbook changes the next run
@@ -81,11 +82,20 @@ def test_window_runs_a_validation(tmp_path, monkeypatch):
         assert held, "sample data should have at least one held row"
         wb.save(book)
         before = sum(e.resolution == "Rejected by HQ" for e in a.validator.exceptions)
-        a.run_validation()
+        # the app notices the saved workbook: out of date, and opening an output refreshes everything first
+        assert not app.gui_logic.outputs_current(a.validator, tmp_path, out)[0]
+        a._watch_inputs()
+        assert "Out of date" in a.fresh_var.get()
+        opened.clear()
+        a.build("deck")
         t = time.time()
-        while a.busy and time.time() - t < 120:
+        while a.busy and time.time() - t < 180:
             pump(0.2)
+        pump(0.3)
         assert sum(e.resolution == "Rejected by HQ" for e in a.validator.exceptions) == before + 1
+        assert a.validator.run_id != run_id and opened == [out / "flash_deck_20261122.pptx"]
+        assert app.gui_logic.outputs_current(a.validator, tmp_path, out)[0]
+        assert app.outputs.notes_current(a.validator, out)              # notes rebuilt with the decision
 
         # v1.2.0: open an outlet's issues from Outlet status; the viewer shows the row with the cell marked
         monkeypatch.setattr(mb, "askyesno", lambda *x, **k: True)
@@ -104,14 +114,27 @@ def test_window_runs_a_validation(tmp_path, monkeypatch):
         e, iv = a.iv_current
         assert e.row == held_e.row and iv.cell and str(a.iv_accept["state"]) == "normal"
         assert any(w.cget("background") == app.MARK_CELL for w in a.iv_grid.winfo_children())
+        # this outlet already had an email this week: after the decision the app offers the updated one
+        import csv
+        with (out / "email_log.csv").open("w", newline="", encoding="utf-8-sig") as fh:
+            w = csv.DictWriter(fh, fieldnames=app.mailer.LOG_FIELDS)
+            w.writeheader()
+            w.writerow({"Week ending": "2026-11-22", "Outlet": held_e.outlet, "Kind": "provisional",
+                        "Result": "Drafted for HQ review"})
+        asked = []
+        monkeypatch.setattr(mb, "askyesno", lambda *x, **k: asked.append(x) or x[0] == "Confirm HQ decision")
         a.decide("Accept")                                            # Accept from the app
         t = time.time()
         while a.busy and time.time() - t < 120:
             pump(0.2)
         pump(0.3)
+        assert any("Update this outlet's email" in x[0] for x in asked)
+        assert "earlier email draft is out of date" in a.status.get()
         e, iv = a.iv_current
         assert (e.file, e.row) == (held_e.file, held_e.row) and iv.decision == "Accept"
         assert (out / "hq_decisions_log.csv").exists()
+        assert app.gui_logic.outputs_current(a.validator, tmp_path, out)[0]   # the decision rebuilt everything
+        assert app.outputs.notes_current(a.validator, out)
         a.step_issue(1)
         pump(0.2)
         a.show_about()
