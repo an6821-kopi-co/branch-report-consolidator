@@ -2,6 +2,14 @@
 
 What changed in each version of the Branch Report Consolidator. Newest first.
 
+## Documentation - 30 December 2026
+
+Comments and docstrings only; no change to how the app behaves (the code is identical once docstrings are set aside, checked by comparing each module's syntax tree).
+
+- Every function and class, tests included, now has a docstring saying what it does and why: the rule it serves, the edge case it guards against, or the design choice behind it.
+- Section comments in the larger modules now say what each part is for, not just its name.
+- `docs/DEVELOPER.md` describes the convention.
+
 ## v1.2.2 - 28 December 2026
 
 No procedural gaps between a change and the outputs. No change to any rule or threshold.

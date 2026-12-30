@@ -21,6 +21,7 @@ WEEK = dt.date(2026, 11, 22)
 
 @pytest.fixture(scope="module")
 def base(tmp_path_factory):
+    """Five generated weeks shared by the module, enough history for trends."""
     d = tmp_path_factory.mktemp("ins")
     generate_data.run("full", d, 5, 0.1, 6821, WEEK, answer_key=False)
     return d
@@ -28,6 +29,7 @@ def base(tmp_path_factory):
 
 @pytest.fixture
 def data(base, tmp_path):
+    """A private copy of the shared data, so each test can save targets safely."""
     d = tmp_path / "data"
     shutil.copytree(base, d)
     return d
@@ -46,6 +48,8 @@ def set_targets(path: Path, values: dict):
 
 
 def test_suggestions_are_the_branchs_own_average_and_never_used(data):
+    """Suggested targets are the branch's own average, shown in grey, and never used as targets until HQ types one.
+    """
     v = validate.Validator(data, WEEK).run()
     hist, _ = insights.context(v)
     path = insights.make_targets_sheet(v, hist)
@@ -60,6 +64,9 @@ def test_suggestions_are_the_branchs_own_average_and_never_used(data):
 
 
 def test_hq_targets_are_kept_when_suggestions_refresh_and_bad_ones_refused(data):
+    """Refreshing the suggestions keeps HQ's targets, and targets that aren't numbers or are implausible are
+    refused and reported.
+    """
     v = validate.Validator(data, WEEK).run()
     path = insights.make_targets_sheet(v)
     set_targets(path, {("KC01", "HQ target: Wastage, % of sales"): 1.5, ("KC01", "Set by"): "Ops lead",
@@ -76,6 +83,7 @@ def test_hq_targets_are_kept_when_suggestions_refresh_and_bad_ones_refused(data)
 
 
 def test_target_changes_are_logged_and_the_file_fingerprinted(data, caplog):
+    """Every change to a target is logged (old and new value), and the targets file's fingerprint is recorded."""
     v = validate.Validator(data, WEEK).run()
     path = insights.make_targets_sheet(v)
     set_targets(path, {("KC05", "HQ target: Wastage, % of sales"): 1.4})
@@ -89,6 +97,9 @@ def test_target_changes_are_logged_and_the_file_fingerprinted(data, caplog):
 
 
 def test_history_cache_is_reused_only_while_files_are_unchanged(data):
+    """Cached figures for an earlier week are reused only while that week's files are unchanged; a changed file is
+    recomputed.
+    """
     earlier = insights.earlier_weeks(data, WEEK, 7)
     assert len(earlier) == 4
     w = earlier[-1]
@@ -111,10 +122,14 @@ def test_history_cache_is_reused_only_while_files_are_unchanged(data):
     ([2.0, None, None, 1.7], "low", "not enough history"),
 ])
 def test_direction_in_plain_words(values, better, word):
+    """Trends are described in plain words (improving, steady, worsening), or not claimed without enough weeks."""
     assert insights.direction(values, better).startswith(word)
 
 
 def test_quarter_never_ranks_and_needs_enough_branches():
+    """Quarters are given the right way round for 'lower is better' and 'higher is better', never as ranks, and not
+    at all for small groups.
+    """
     rows = [{"code": f"K{i}", "live": True, "x": float(i)} for i in range(1, 13)]
     assert insights.quarter(rows, "K1", "x", "low") == "Top quarter"
     assert insights.quarter(rows, "K12", "x", "low") == "Bottom quarter"
@@ -123,6 +138,7 @@ def test_quarter_never_ranks_and_needs_enough_branches():
 
 
 def test_note_has_targets_quarter_charts_and_trend(data):
+    """A branch note shows its targets, quarter, both charts and the trend lines."""
     v = validate.Validator(data, WEEK).run()
     path = insights.make_targets_sheet(v)
     set_targets(path, {("KC01", "HQ target: Wastage, % of sales"): 9.9})
@@ -138,6 +154,7 @@ def test_note_has_targets_quarter_charts_and_trend(data):
 
 
 def test_clean_branch_email_carries_the_headline(data):
+    """A clean branch's email includes the one-line headline with its targets."""
     v = validate.Validator(data, WEEK).run()
     path = insights.make_targets_sheet(v)
     set_targets(path, {(c, "HQ target: Wastage, % of sales"): 9.9 for c in v.outlets})
@@ -148,6 +165,8 @@ def test_clean_branch_email_carries_the_headline(data):
 
 
 def test_reused_charts_show_every_week_and_each_branchs_own_data(data, tmp_path):
+    """Reusing one chart figure for speed never leaks one branch's data into the next, and every week is labelled.
+    """
     v = validate.Validator(data, WEEK).run()
     hist, targets = insights.context(v)
     a = insights.chart_trend(insights.outlet_view(v, hist, targets, "KC01"), hist["weeks"], "KC01", tmp_path / "a.png")

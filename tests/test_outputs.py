@@ -17,6 +17,7 @@ from validate import Validator  # noqa: E402
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory):
+    """Three generated weeks with faults, validated once and shared by the module."""
     d = tmp_path_factory.mktemp("full")
     generate_data.run("full", d, 3, 0.3, 6821, WEEK)
     v = Validator(d, WEEK).run()
@@ -24,12 +25,16 @@ def full(tmp_path_factory):
 
 
 def sheet_rows(ws):
+    """Header and data rows of a worksheet."""
     rows = list(ws.values)
     return rows[0], rows[1:]
 
 
 # ---------- consolidated workbook ----------
 def test_workbook_structure_and_rules(full, tmp_path):
+    """The workbook has its sheets in order, blocked files appear only in Not consolidated, and each row shows its
+    status and issue.
+    """
     folder, v = full
     path = outputs.build_workbook(v, tmp_path / "c.xlsx")
     wb = load_workbook(path)
@@ -52,6 +57,9 @@ def test_workbook_structure_and_rules(full, tmp_path):
 
 
 def test_every_exception_links_to_its_cell(full, tmp_path):
+    """Every exception links to its row (or to the outlet or Not consolidated for file-level issues), so evidence
+    is one click away.
+    """
     folder, v = full
     wb = load_workbook(outputs.build_workbook(v, tmp_path / "c.xlsx"))
     ws = wb["Exceptions"]
@@ -78,6 +86,7 @@ def test_every_exception_links_to_its_cell(full, tmp_path):
 
 
 def test_outlet_summary_totals_are_formulas(full, tmp_path):
+    """Chain totals are live Excel formulas, so HQ can check them and they update if a cell is corrected."""
     _, v = full
     ws = load_workbook(outputs.build_workbook(v, tmp_path / "c.xlsx"))["Outlet summary"]
     last = [c.value for c in ws[ws.max_row]]
@@ -86,6 +95,7 @@ def test_outlet_summary_totals_are_formulas(full, tmp_path):
 
 
 def test_previous_workbook_is_kept(full, tmp_path):
+    """Rebuilding the workbook keeps the previous copy, so decisions typed into it are never lost."""
     _, v = full
     p = tmp_path / "c.xlsx"
     outputs.build_workbook(v, p)
@@ -109,6 +119,7 @@ def decision_case(tmp, late_qty=2):
 
 
 def decide(book: Path, choices: dict):
+    """Type HQ decisions into the workbook's decision column, as HQ would in Excel."""
     wb = load_workbook(book)
     ws = wb["Wastage"]
     head = [c.value for c in ws[1]]
@@ -120,6 +131,9 @@ def decide(book: Path, choices: dict):
 
 
 def test_accept_counts_a_countable_row_only(tmp_path):
+    """Accepting a row counts it only if its value can be counted: a late-dated row joins the totals, a text
+    quantity can't.
+    """
     folder = decision_case(tmp_path / "in")
     v0 = Validator(folder, WEEK).run()
     f0 = v0.files[0]
@@ -136,6 +150,7 @@ def test_accept_counts_a_countable_row_only(tmp_path):
 
 
 def test_reject_resolves_and_decisions_carry_forward(tmp_path):
+    """A rejected row stays out, the file's status updates, and decisions carry into the next run."""
     folder = decision_case(tmp_path / "in")
     book = outputs.build_workbook(Validator(folder, WEEK).run(), tmp_path / "c.xlsx")
     decide(book, {LATE: "Accept", TEXT: "Reject"})
@@ -147,6 +162,9 @@ def test_reject_resolves_and_decisions_carry_forward(tmp_path):
 
 
 def test_decision_ignored_if_the_outlet_changed_the_row(tmp_path):
+    """If the outlet resubmits with a different value on a decided row, the old decision is not applied to the new
+    number.
+    """
     folder = decision_case(tmp_path / "in")
     book = outputs.build_workbook(Validator(folder, WEEK).run(), tmp_path / "c.xlsx")
     decide(book, {LATE: "Accept"})
@@ -158,6 +176,7 @@ def test_decision_ignored_if_the_outlet_changed_the_row(tmp_path):
 
 # ---------- outlet notes ----------
 def test_one_note_per_outlet_with_its_fixes(full, tmp_path):
+    """One note per outlet, missing outlets included, each listing its fixes, with HQ-only issues left out."""
     from docx import Document
     _, v = full
     paths = outputs.build_notes(v, tmp_path)
@@ -180,6 +199,8 @@ def test_one_note_per_outlet_with_its_fixes(full, tmp_path):
 
 # ---------- flash deck ----------
 def test_deck_builds_with_sane_numbers(full, tmp_path):
+    """The deck builds with figures in sensible ranges, which caught a real bug: food cost multiplied by 100 twice.
+    """
     from pptx import Presentation
     folder, v = full
     hist = outputs.history(folder, WEEK, v)

@@ -16,11 +16,15 @@ WEEK = dt.date(2026, 11, 22)
 
 
 def test_kit_all_six_errors(tmp_path):
+    """The small kit used in the manual test: all its planted errors are caught."""
     generate_data.run("kit", tmp_path, 1, 0.15, 6821, WEEK)
     assert evaluate(tmp_path, {"KC03", "KC11", "KC18", "KC22", "KC27"})
 
 
 def test_full_run_high_fault_rate(tmp_path):
+    """A random seed with half the files faulty: every planted error is caught and nothing extra is raised. The
+    seed is printed on failure so it can be reproduced.
+    """
     seed = random.randint(1, 10_000)
     generate_data.run("full", tmp_path, 3, 0.5, seed, WEEK)
     assert evaluate(tmp_path, None), f"re-run with seed {seed} to reproduce"

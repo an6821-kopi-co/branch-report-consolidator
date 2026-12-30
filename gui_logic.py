@@ -37,6 +37,10 @@ log = logging.getLogger("kopi")
 # ---------- inputs ----------
 @dataclass
 class InputCheck:
+    """One line of the app's 'Inputs' check, e.g. 'Outlet master: found, 40 outlets'. 'required' separates inputs
+    the run can't do without (outlet files, masters, POS) from optional ones (recipes, targets) that only switch
+    extra checks on, so a missing optional file is a note rather than a stop.
+    """
     label: str
     ok: bool
     detail: str
@@ -44,7 +48,11 @@ class InputCheck:
 
 
 def check_inputs(folder: Path) -> list[InputCheck]:
-    """What the validator needs, checked up front so a missing file gives a clear message, not a crash."""
+    """What the validator needs, checked up front so a missing file gives a clear message, not a crash.
+
+    Why up front: a run that fails halfway is confusing and leaves partial outputs. Checking first means HQ sees
+    exactly which input is missing before anything is written.
+    """
     folder = Path(folder)
     out_files = sorted((folder / "outlet_files").glob("*.xlsx")) if (folder / "outlet_files").is_dir() else []
     pos = sorted(folder.glob("POS_export_*.xlsx"))
@@ -62,12 +70,19 @@ def check_inputs(folder: Path) -> list[InputCheck]:
 
 
 def ready(checks: list[InputCheck]) -> bool:
+    """True when every required input is present: the Validate button is enabled only then, so HQ never starts a
+    run that is bound to fail.
+    """
     return all(c.ok for c in checks if c.required)
 
 
 def available_weeks(folder: Path) -> list[dt.date]:
     """Week-ending Sundays in the outlet filenames (newest first). Bad names are ignored here; the
-    validator still finds and flags them."""
+    validator still finds and flags them.
+
+    Why from file names: the week picker offers only weeks that have files, so HQ can't choose a week with
+    nothing to check.
+    """
     pattern = re.compile(validate.load_config(folder)["filename_pattern"])
     weeks = set()
     for p in (Path(folder) / "outlet_files").glob("*.xlsx"):
@@ -83,7 +98,11 @@ def available_weeks(folder: Path) -> list[dt.date]:
 
 
 def parse_week(text: str) -> dt.date:
-    """'2026-11-22' or '22/11/2026' -> date; must be a Sunday (the reporting week ends on Sunday)."""
+    """'2026-11-22' or '22/11/2026' -> date; must be a Sunday (the reporting week ends on Sunday).
+
+    Why insist on Sunday: every rule, deadline and file name assumes the week ends on Sunday, so another date is
+    refused with a clear message rather than giving an empty run.
+    """
     text = text.strip()
     for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
         try:
@@ -115,6 +134,9 @@ THRESHOLDS = [
 
 
 def read_thresholds(folder: Path | None = None) -> dict[str, float]:
+    """The thresholds the Settings tab shows, read from the active config.yaml. The food cost band is split into
+    low and high fields for editing, and only appears for setups with a stock take.
+    """
     t = validate.load_config(folder)["thresholds"]
     vals = {k: t[k] for k, *_ in THRESHOLDS if k in t}
     if "food_cost_band" in t:                         # only setups with a stock take have a food cost band
@@ -123,7 +145,12 @@ def read_thresholds(folder: Path | None = None) -> dict[str, float]:
 
 
 def check_thresholds(raw: dict[str, str]) -> tuple[dict[str, float], list[str]]:
-    """Validate what the user typed. Returns (values, problems); save only when problems is empty."""
+    """Validate what the user typed. Returns (values, problems); save only when problems is empty.
+
+    Why ranges: each threshold must be a number within its valid range (a percentage from 0 to 100, a shift of 1
+    to 24 hours), and the food cost band's low end must be below its high end, so an entry that would make a rule
+    meaningless is refused before it is saved.
+    """
     vals, problems = {}, []
     for key, label, lo, hi, _ in THRESHOLDS:
         if key not in raw:                            # not used by this setup (e.g. no stock take)
@@ -145,7 +172,11 @@ def check_thresholds(raw: dict[str, str]) -> tuple[dict[str, float], list[str]]:
 
 def save_thresholds(vals: dict[str, float], path: Path | None = None) -> Path:
     """Change only the numbers on the threshold lines, so the comments in config.yaml survive.
-    The previous file is kept as config.yaml.bak."""
+    The previous file is kept as config.yaml.bak.
+
+    Why: the thresholds decide which findings are raised, so a change must be reversible (the .bak) and
+    attributable (logged with who and what changed).
+    """
     path = path or CONFIG          # looked up at call time (a default argument would be fixed at import)
     text = path.read_text(encoding="utf-8")
     backup = path.with_suffix(".yaml.bak")
@@ -185,11 +216,19 @@ SUBMISSION = [                                  # key, label, kind, help
 
 
 def read_submission(folder: Path | None = None) -> dict:
+    """The deadline, resend and email settings the Settings tab shows. They live in two sections of config.yaml
+    (submission and email) but are edited together because they are one decision: when branches report, and how
+    HQ follows up.
+    """
     cfg = validate.load_config(folder)
     return {k: (cfg["submission"] if k in cfg["submission"] else cfg["email"]).get(k) for k, *_ in SUBMISSION}
 
 
 def check_submission(raw: dict) -> tuple[dict, list[str]]:
+    """Validate the deadline and email settings as typed: a real weekday, a valid 24-hour time, sensible day
+    counts, yes/no switches. Returns (values, problems), and nothing is saved while there are problems. A bad
+    setting would silently change who gets chased and when, so it is caught at the point of entry.
+    """
     vals, problems = {}, []
     for key, label, kind, _ in SUBMISSION:
         if key not in raw:
@@ -227,6 +266,9 @@ def check_submission(raw: dict) -> tuple[dict, list[str]]:
 
 
 def _yaml_scalar(v) -> str:
+    """Write a value as YAML text: true/false, a plain number, or a quoted, escaped string. Quoting text means
+    wording such as 'Kopi & Co: report due' can't be misread as YAML syntax and break the settings file.
+    """
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
@@ -235,7 +277,11 @@ def _yaml_scalar(v) -> str:
 
 
 def save_submission(vals: dict, path: Path) -> Path:
-    """Same approach as the thresholds: change only the values on those lines, keep every comment."""
+    """Same approach as the thresholds: change only the values on those lines, keep every comment.
+
+    Why: settings files from v1.0 lack the auto_send_ok line, so it is added in the email section rather than
+    failing to save.
+    """
     text = path.read_text(encoding="utf-8")
     if "auto_send_ok" in vals and not re.search(r"(?m)^\s+auto_send_ok:", text):   # settings file from v1.0
         text = re.sub(r"(?m)^(\s+)(draft_for_ok:[^\n]*\n)", r"\1\2\1auto_send_ok: true\n", text, count=1)
@@ -244,6 +290,10 @@ def save_submission(vals: dict, path: Path) -> Path:
 
 
 def _replace_values(path: Path, new: dict[str, str]) -> Path:
+    """Change only the values on the named lines of config.yaml, leaving every comment and every other line
+    untouched. The previous file is kept as a .bak and every change is logged. HQ's settings file is also
+    documentation, so rewriting it from scratch would throw away the explanations next to each rule.
+    """
     text = path.read_text(encoding="utf-8")
     backup = path.with_suffix(".yaml.bak")
     shutil.copyfile(path, backup)
@@ -267,7 +317,11 @@ def _replace_values(path: Path, new: dict[str, str]) -> Path:
 
 
 def _log_changes(what: str, path: Path, backup: Path, changes: list[tuple[str, str, str]]) -> None:
-    """Record what changed, from what to what, and who changed it: settings drive every rule."""
+    """Record what changed, from what to what, and who changed it: settings drive every rule.
+
+    Why: settings change what the app decides, so the audit trail must show who changed which value, and from
+    what.
+    """
     detail = "; ".join(f"{k}: {old} -> {new}" for k, old, new in changes) or "no values changed"
     log.info("%s saved to %s by %s (previous version kept as %s): %s", what, path, validate.run_user(),
              backup.name, detail)
@@ -275,24 +329,38 @@ def _log_changes(what: str, path: Path, backup: Path, changes: list[tuple[str, s
 
 # ---------- follow-up and email drafts ----------
 def follow_up(v: "validate.Validator", folder: Path, out_dir: Path):
+    """Update the follow-up tracker for this run. Imported here, not at the top, so the module loads only when
+    needed.
+    """
     import tracker
     return tracker.update(v, out_dir, folder)
 
 
 def email_plan(v: "validate.Validator", out_dir: Path):
-    """(all emails this week, the clean ones that would be sent automatically). Nothing is written or sent."""
+    """(all emails this week, the clean ones that would be sent automatically). Nothing is written or sent.
+
+    Why separate from sending: HQ sees exactly who would be emailed, and which emails would go automatically,
+    before confirming. No email ever leaves without that confirmation.
+    """
     import mailer
     drafts = mailer.plan(v, out_dir)
     return drafts, mailer.to_send(v, out_dir, drafts)
 
 
 def email_drafts(v: "validate.Validator", out_dir: Path, send: bool = True):
+    """Write this week's email drafts, and send the clean ones if allowed. The guardrails are in
+    mailer.make_drafts, so this is a thin entry point for the app.
+    """
     import mailer
     return mailer.make_drafts(v, out_dir, send=send)
 
 
 # ---------- results ----------
 def summarise(v: "validate.Validator") -> dict:
+    """The headline figures for the Summary tab: files and outlets reported, sales, wastage, median productivity
+    and findings by severity. Outlets are counted, not files, so a duplicate or misnamed copy can't make '41 of
+    40'. Only files whose content was checked contribute figures.
+    """
     live = [f for f in v.files if not f.skip_content]
     sales = sum(v.sales(f.outlet) for f in live)
     waste = sum(v.wastage_cost(f) for f in live)
@@ -315,6 +383,7 @@ def summarise(v: "validate.Validator") -> dict:
 
 
 def report_path(out_dir: Path, week: dt.date) -> Path:
+    """Where the week's exceptions report goes, named by week so weeks never overwrite each other."""
     return Path(out_dir) / f"exceptions_{week:%Y%m%d}.xlsx"
 
 
@@ -342,7 +411,10 @@ def run_validation(folder: Path, week: dt.date, out_dir: Path, progress=None, de
 
 
 def setup_file_logging(log_dir: Path) -> Path:
-    """Every run is also logged to logs/app_<date>.log, so a problem can be traced after the fact."""
+    """Every run is also logged to logs/app_<date>.log, so a problem can be traced after the fact.
+
+    Why one file per day: a day's runs are kept together, and old logs can be archived by date.
+    """
     log_dir.mkdir(parents=True, exist_ok=True)
     path = log_dir / f"app_{dt.date.today():%Y%m%d}.log"
     if not any(isinstance(h, logging.FileHandler) and Path(h.baseFilename) == path.resolve()
@@ -355,7 +427,11 @@ def setup_file_logging(log_dir: Path) -> Path:
 
 
 def build_output(kind: str, v: "validate.Validator", folder: Path, out_dir: Path) -> Path:
-    """kind: workbook | notes | deck. Returns what to open: the file, or the notes folder."""
+    """kind: workbook | notes | deck. Returns what to open: the file, or the notes folder.
+
+    Why one entry point: the app's buttons and the full run build outputs the same way, so they can't drift
+    apart.
+    """
     import deck
     out_dir = Path(out_dir)
     if kind == "workbook":
@@ -381,6 +457,10 @@ ATTR_BY_KEY = {"wastage": "wastage", "manpower": "manpower", "stock_take": "stoc
 
 @dataclass
 class IssueView:
+    """What the issue viewer shows for one finding: a title, the rule and its severity, the validator's own words,
+    the fix for the branch, and the sheet rows around the problem with the cells to mark. Built from the
+    outlet's file read-only, so HQ sees exactly what the branch sent.
+    """
     title: str                      # "KC34 · Wastage · row 14"
     rule: str                       # "#8 Quantity not a positive number (Held for review)"
     detail: str                     # the validator's own words
@@ -398,6 +478,9 @@ class IssueView:
 
 
 def _col_letter(i: int) -> str:
+    """Excel column letter for a 0-based column index (0 -> A, 26 -> AA), so the viewer can say 'cell D14' the way
+    Excel does.
+    """
     s = ""
     i += 1
     while i:
@@ -407,6 +490,10 @@ def _col_letter(i: int) -> str:
 
 
 def _show(x) -> str:
+    """Show a cell value the way the branch typed it in Excel: Singapore dates (dd/mm/yyyy, with the time only if
+    there is one), numbers without float noise (2.5, not 2.5000000001), blanks as empty. HQ then judges the real
+    entry, not a Python rendering of it.
+    """
     if x is None:
         return ""
     if isinstance(x, dt.datetime):
@@ -419,6 +506,10 @@ def _show(x) -> str:
 
 
 def problem_columns(e, header: list) -> list:
+    """Which cells of the row to mark for a finding. Most rules always concern the same column(s)
+    (PROBLEM_COLUMNS). For #25 ('a value the app can't interpret') the detail text names the column(s), so they
+    are matched from it.
+    """
     names = PROBLEM_COLUMNS.get(e.error, [])
     if e.error == 25:                                 # the detail names the unreadable column(s)
         text = e.detail.lower()
@@ -427,7 +518,10 @@ def problem_columns(e, header: list) -> list:
 
 
 def source_row(v, e) -> dict | None:
-    """The validator's copy of the row an exception is about (None for file-level issues)."""
+    """The validator's copy of the row an exception is about (None for file-level issues).
+
+    Why the validator's copy: it carries the held flag and any decision, which the raw file doesn't.
+    """
     if e.row is None:
         return None
     key = next((k for k, name in v.cfg["sheets"].items() if name == e.sheet), None)
@@ -439,10 +533,14 @@ def source_row(v, e) -> dict | None:
 
 
 def _file_of(v, e):
+    """The OutletFile a finding belongs to, by file name."""
     return next((f for f in v.files if f.path.name == e.file), None)
 
 
 def current_decision(v, e) -> str:
+    """HQ's decision on a held row as it stands: one just made in the app, otherwise one read from the workbook,
+    otherwise none. Lets the viewer show the current state before HQ changes it.
+    """
     r = source_row(v, e)
     if r is None:
         return ""
@@ -454,7 +552,11 @@ def current_decision(v, e) -> str:
 
 def issue_view(v, e, context: int = 6) -> IssueView:
     """Everything the viewer needs for one exception, read from the outlet's own file (read-only: the app
-    never changes outlet data)."""
+    never changes outlet data).
+
+    Why read-only: the viewer exists so HQ can judge a finding against the evidence without leaving the app, and
+    it must never become a way to edit a branch's data.
+    """
     cfg = v.cfg
     sev = e.severity
     rule = f"#{e.error} {cfg['error_names'].get(e.error, '')} ({sev})"
@@ -574,6 +676,9 @@ OUTPUT_KINDS = ("workbook", "notes", "deck")
 
 
 def stamp_path(out_dir: Path, week: dt.date) -> Path:
+    """Where the week's freshness stamp goes: outputs_<YYYYMMDD>.json in the reports folder, beside the outputs it
+    describes.
+    """
     return Path(out_dir) / f"outputs_{week:%Y%m%d}.json"
 
 
@@ -609,7 +714,10 @@ def input_signature(folder: Path, out_dir: Path, week: dt.date) -> dict:
 
 
 def output_files(v, out_dir: Path) -> list:
-    """Every file a full run writes for this week (those that exist), for the open-in-Office check."""
+    """Every file a full run writes for this week (those that exist), for the open-in-Office check.
+
+    Why: this is the list checked against Office locks before anything is written.
+    """
     import deck
     import tracker
     out_dir = Path(out_dir)
@@ -622,7 +730,11 @@ def output_files(v, out_dir: Path) -> list:
 
 
 def open_files(paths) -> list:
-    """The outputs that Excel, Word or PowerPoint has open (so they mustn't be overwritten)."""
+    """The outputs that Excel, Word or PowerPoint has open (so they mustn't be overwritten).
+
+    Why also scan for owner files: Word shortens the ~$ owner-file name for long document names, so a lock can't
+    always be detected by trying the file itself.
+    """
     hits = [p for p in paths if locked(p)]
     for d in {Path(p).parent for p in paths}:                 # Word shortens the owner file of long names
         for owner in d.glob("~$*"):
@@ -632,6 +744,10 @@ def open_files(paths) -> list:
 
 
 def refuse_if_open(paths):
+    """Stop before writing anything if any output is open in Office, naming the files. Without this, the workbook
+    could be rebuilt while the deck failed to save, leaving outputs that disagree. All or nothing is the safer
+    failure.
+    """
     hits = open_files(paths)
     if hits:
         names = ", ".join(Path(p).name for p in hits[:4]) + (" and others" if len(hits) > 4 else "")
@@ -647,6 +763,9 @@ def full_run(folder: Path, week: dt.date, out_dir: Path, progress=None, decision
     tick = progress or (lambda d, n, msg: None)
 
     class _V:                                                  # just enough to list this week's output files
+        """A stand-in with just a week, so the open-in-Office check can list this week's output paths before the
+        validator has run.
+        """
         week_end = week
     refuse_if_open(output_files(_V, out_dir))
     v, report = run_validation(folder, week, out_dir, lambda d, n, m: tick(d, n + 4, m), decisions=decisions)
@@ -667,6 +786,9 @@ def full_run(folder: Path, week: dt.date, out_dir: Path, progress=None, decision
 
 
 def write_stamp(v, folder: Path, out_dir: Path) -> None:
+    """Record which run built the outputs, when, and the input signature at that moment. outputs_current compares
+    this with the folder later to decide whether anything is out of date.
+    """
     import json
     data = {"run_id": v.run_id, "week_end": f"{v.week_end:%Y-%m-%d}", "built": list(OUTPUT_KINDS),
             "at": dt.datetime.now().replace(microsecond=0).isoformat(" "),

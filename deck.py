@@ -35,6 +35,10 @@ W, H = Inches(13.333), Inches(7.5)
 
 def _text(slide, x, y, w, h, text, size=14, bold=False, colour=INK, font=BODY_FONT, align=PP_ALIGN.LEFT,
           anchor=MSO_ANCHOR.TOP, italic=False):
+    """Add a text box in the deck's style (fonts, colour, alignment, wrapping). Every piece of text on every slide
+    goes through here, so restyling the deck is a change in one place. A list of strings becomes separate
+    paragraphs.
+    """
     tb = slide.shapes.add_textbox(x, y, w, h)
     tf = tb.text_frame
     tf.word_wrap = True
@@ -54,6 +58,9 @@ def _text(slide, x, y, w, h, text, size=14, bold=False, colour=INK, font=BODY_FO
 
 
 def _bullets(slide, x, y, w, h, items, size=16, colour=INK):
+    """Add a bulleted list. The bullet is a real PowerPoint bullet set on the paragraph, not a typed '•', so it
+    indents and wraps properly and HQ can edit the list in PowerPoint without the layout breaking.
+    """
     tb = slide.shapes.add_textbox(x, y, w, h)
     tf = tb.text_frame
     tf.word_wrap = True
@@ -72,7 +79,15 @@ def _bullets(slide, x, y, w, h, items, size=16, colour=INK):
 
 
 class Deck:
+    """Builds the Monday flash deck from one run. Every figure comes from the same run's outlet and chain KPIs
+    (outputs.py), so the deck, the workbook and the notes always agree. Slides are added in meeting order and
+    numbered as they go. A slide with nothing to say (no history yet, no stock-take sheets) is left out rather
+    than shown empty.
+    """
     def __init__(self, v, hist: list[dict] | None = None):
+        """Work out the KPIs once for all slides, and start a 16:9 presentation on PowerPoint's blank layout so
+        nothing from a default template leaks in.
+        """
         self.v, self.cfg = v, v.cfg
         self.kpis = outlet_kpis(v)
         self.chain = chain_kpis(v, self.kpis)
@@ -84,6 +99,9 @@ class Deck:
 
     # ---------- frame ----------
     def _slide(self, dark=False):
+        """Add a blank slide: dark for the title and actions slides, light for content. This gives the meeting a
+        clear start and end.
+        """
         s = self.prs.slides.add_slide(self.blank)
         if dark:
             s.background.fill.solid()
@@ -92,6 +110,10 @@ class Deck:
         return s
 
     def _content(self, title, kicker=None, notes=""):
+        """Add a content slide with the standard frame: an action title, a one-line kicker (the so-what), a footer
+        naming the week and the data sources, the slide number, and speaker notes explaining how the figures
+        were derived. Every slide states its source, so no figure appears without provenance.
+        """
         s = self._slide()
         _text(s, Inches(0.6), Inches(0.4), Inches(12.1), Inches(0.75), title, 30, True, ESPRESSO, HEAD_FONT)
         if kicker:
@@ -106,9 +128,16 @@ class Deck:
         return s
 
     def _label(self, k):
+        """Chart label for an outlet: its code, with ' *' if its figures are provisional (entries on hold). The
+        asterisk is explained on the title slide, so a provisional figure is never presented as final.
+        """
         return k["code"] + (" *" if k["status"] == "Provisional" else "")
 
     def _bar(self, s, x, y, w, h, cats, vals, colours, fmt='0.00"%"'):
+        """A native PowerPoint bar chart (not a picture), biggest at the top, with value labels and no axis
+        clutter. Native charts let HQ restyle a chart or read its data in PowerPoint, and the numbers stay
+        checkable against the workbook. Colours are set per bar so outlets over a limit stand out in red.
+        """
         cd = CategoryChartData()
         cd.categories = cats
         cd.add_series("Value", vals)
@@ -135,6 +164,9 @@ class Deck:
         return chart
 
     def _panel(self, s, x, y, w, h, big, label, lines):
+        """A rounded card with one big number, its label and two or three supporting lines, placed beside a chart.
+        Gives the meeting the chain-level figure at a glance while the chart shows the outlets behind it.
+        """
         card = s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h)
         card.adjustments[0] = 0.06
         card.fill.solid()
@@ -147,6 +179,9 @@ class Deck:
 
     # ---------- slides ----------
     def title(self):
+        """Title slide: the week, the company, how many outlets, when and by what it was prepared, and what the *
+        on provisional figures means, stated before any chart uses it.
+        """
         s = self._slide(dark=True)
         c = self.chain
         _text(s, Inches(0.9), Inches(2.3), Inches(11.5), Inches(1.0), "Weekly operations flash", 44, True, WHITE,
@@ -162,6 +197,10 @@ class Deck:
             "validation are counted; blocked and missing outlets are listed on the data-quality slide.")
 
     def five_numbers(self):
+        """The week in five numbers: outlets that reported, wastage, productivity, food cost (or net sales for a
+        chain without a stock take) and escalations. The kicker line is generated from the config.yaml
+        thresholds, so the headline always matches the limits HQ has set.
+        """
         c, t = self.chain, self.cfg["thresholds"]
         s = self._content("The week in five numbers", self._so_what(),
                           "Read the headline, then the five numbers. The so-what line is generated from the thresholds "
@@ -195,6 +234,10 @@ class Deck:
               15)
 
     def _so_what(self):
+        """The one-line headline for the five-numbers slide: chain wastage against the limit, how many outlets are
+        over it, and how many outlets aren't counted. Built from facts and thresholds only, never from
+        judgement, so it can't overstate the week.
+        """
         c, t = self.chain, self.cfg["thresholds"]
         over = [k for k in self.kpis if k["live"] and (k.get("wastage_pct") or 0) > t["wastage_pct_of_sales_warn"]]
         parts = []
@@ -209,6 +252,10 @@ class Deck:
         return "; ".join(parts) + "." if parts else ""
 
     def data_quality(self):
+        """'Can we trust this week's numbers?': outlets by status, and what each status means for the totals. This
+        comes before any performance slide, so the meeting knows how complete the figures are before discussing
+        them.
+        """
         c = self.chain
         st = c["status"]
         s = self._content("Can we trust this week's numbers?",
@@ -262,6 +309,11 @@ class Deck:
 
     def ranking(self, key, title, kicker_fn, limit=None, lowest=False, fmt='0.00"%"', notes="", panel=None,
                 absolute=False):
+        """A 'top 10' slide for one measure: a bar chart of the outlets that most need attention, red where over
+        the limit, plus a chain panel. The deck is for HQ's management meeting, where named outlets are needed
+        to decide actions. Branch notes never show rankings. 'absolute' sorts by size either way, for stock
+        variance where large negative values matter too.
+        """
         live = [k for k in self.kpis if k["live"] and k.get(key) is not None]
         if not live:
             return
@@ -276,6 +328,9 @@ class Deck:
             self._panel(s, Inches(8.5), Inches(1.9), Inches(4.2), Inches(4.6), big, label, lines)
 
     def escalations(self):
+        """Incidents escalated to area managers (#20, #21), with outlet, area and what happened, or an explicit
+        'None'. Escalations don't block figures, so they get their own slide to make sure they are seen.
+        """
         names = self.cfg["error_names"]
         esc = [e for e in self.v.exceptions if e.error in (20, 21)]
         s = self._content("Incidents escalated to area managers",
@@ -313,6 +368,10 @@ class Deck:
                   f"... and {len(esc) - 9} more on the Exceptions sheet of the consolidated workbook.", 13, colour=MUTED)
 
     def trend(self):
+        """Chain wastage and productivity over the last weeks. Skipped with fewer than two weeks of history,
+        because a trend of one point would mislead. The notes explain that earlier weeks are re-validated from
+        their files, and that HQ decisions apply only to the current week.
+        """
         if len(self.hist) < 2:
             return
         weeks = [f"{h['week']:%d %b}" for h in self.hist]
@@ -356,6 +415,10 @@ class Deck:
             va.tick_labels.number_format, va.tick_labels.number_format_is_linked = fmt, False
 
     def actions(self):
+        """This week's actions, generated from the exceptions and thresholds: outlets to chase, held entries for HQ
+        to decide, escalations to close, wastage and stock to review, and unusual patterns to ask about. Owners
+        and dates are left for the meeting to agree, because assigning them is a human decision, not the app's.
+        """
         c, t = self.chain, self.cfg["thresholds"]
         s = self._slide(dark=True)
         _text(s, Inches(0.9), Inches(0.7), Inches(11.5), Inches(0.9), "This week's actions", 36, True, WHITE,
@@ -395,6 +458,10 @@ class Deck:
                                                "dates are for the meeting to agree.")
 
     def build(self, path: Path) -> Path:
+        """Add the slides in meeting order and save. Optional slides follow the data: stock only with stock-take
+        sheets, escalations only with incident logs. A save refused because the file is open in PowerPoint gives
+        a plain message telling HQ what to do.
+        """
         t = self.cfg["thresholds"]
         self.title()
         self.five_numbers()
@@ -450,8 +517,12 @@ class Deck:
 
 
 def deck_path(out_dir: Path, week: dt.date) -> Path:
+    """Where the week's deck goes: flash_deck_<YYYYMMDD>.pptx in the reports folder, one per week."""
     return Path(out_dir) / f"flash_deck_{week:%Y%m%d}.pptx"
 
 
 def build_deck(v, path: Path, hist: list[dict] | None = None) -> Path:
+    """Build the week's deck (the entry point other modules call). `hist` is the chain history for the trend slide,
+    passed in so the deck uses the same history as the rest of the run.
+    """
     return Deck(v, hist).build(path)

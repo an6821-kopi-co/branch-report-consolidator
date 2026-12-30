@@ -42,10 +42,16 @@ NUMBER_COLUMNS = {"Quantity", "Rostered hours", "Actual hours", "Overtime hours"
 
 
 def default_name(cfg: dict) -> str:
+    """File name of the blank template, e.g. 'Kopi & Co template v3.xlsx'. The version is in the name so branches
+    and HQ can tell at a glance whether an old template is in use (rule #4).
+    """
     return f"{cfg['company']} template {cfg['template_version']}.xlsx"
 
 
 def _load_items(folder: Path | None) -> list[dict]:
+    """Rows of the item master, if the data folder has one, for the item dropdown on the stock-take sheet.
+    Returns an empty list otherwise, so a template can still be made before any master exists.
+    """
     p = Path(folder) / "item_master.xlsx" if folder else None
     if not p or not p.exists():
         return []
@@ -54,6 +60,9 @@ def _load_items(folder: Path | None) -> list[dict]:
 
 
 def _areas(folder: Path | None) -> list[str]:
+    """The distinct areas in the outlet master, sorted, for the Area dropdown on the Cover sheet. Empty if there
+    is no master: the cell is then free text instead of failing.
+    """
     p = Path(folder) / "outlet_master.xlsx" if folder else None
     if not p or not p.exists():
         return []
@@ -62,7 +71,12 @@ def _areas(folder: Path | None) -> list[str]:
 
 
 def build_template(folder: Path | None, out: Path) -> Path:
-    """Write a blank branch workbook for the setup that applies to `folder` (its own config.yaml if it has one)."""
+    """Write a blank branch workbook for the setup that applies to `folder` (its own config.yaml if it has one).
+
+    Why dropdowns and checks: preventing an error at entry is cheaper than finding it later, so the template
+    restricts items, reasons, absence codes and dates to valid values. The lists live on a hidden sheet because
+    Excel caps a typed list at 255 characters.
+    """
     cfg = validate.load_config(folder)
     items, areas = _load_items(folder), _areas(folder)
     wb = Workbook()
@@ -185,6 +199,9 @@ def build_template(folder: Path | None, out: Path) -> Path:
 
 
 def main() -> None:
+    """Command line: build the blank template from a data folder's settings and item master. HQ can make a new
+    template without opening the app, e.g. after a rule change.
+    """
     ap = argparse.ArgumentParser(description="Make the blank weekly workbook branches fill in")
     ap.add_argument("--in", dest="folder", type=Path, default=None,
                     help="data folder: its config.yaml (if any) and item master are used")

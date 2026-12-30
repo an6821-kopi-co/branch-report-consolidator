@@ -16,6 +16,7 @@ WEEK = dt.date(2026, 11, 22)
 
 @pytest.fixture(scope="module")
 def data(tmp_path_factory):
+    """Two generated weeks shared by the module."""
     d = tmp_path_factory.mktemp("full")
     generate_data.run("full", d, 2, 0.15, 6821, WEEK)
     return d
@@ -33,6 +34,7 @@ def config_copy(tmp_path, monkeypatch):
 
 
 def test_check_inputs_names_what_is_missing(tmp_path, data):
+    """An empty folder lists exactly which required inputs are missing; a full folder is ready."""
     checks = gui_logic.check_inputs(tmp_path)
     assert not gui_logic.ready(checks)
     assert {c.label for c in checks if c.required and not c.ok} == {"Outlet master", "Item master", "POS export",
@@ -42,12 +44,14 @@ def test_check_inputs_names_what_is_missing(tmp_path, data):
 
 
 def test_available_weeks_newest_first(data):
+    """The week picker offers the folder's weeks, newest first."""
     assert gui_logic.available_weeks(data) == [WEEK, WEEK - dt.timedelta(days=7)]
 
 
 @pytest.mark.parametrize("text, ok", [("2026-11-22", True), ("22/11/2026", True), (" 2026-11-22 ", True),
                                       ("2026-11-21", False), ("22 Nov", False), ("", False)])
 def test_parse_week(text, ok):
+    """Week dates are accepted in ISO and Singapore formats, and anything that isn't a Sunday is refused."""
     if ok:
         assert gui_logic.parse_week(text) == WEEK
     else:
@@ -56,6 +60,9 @@ def test_parse_week(text, ok):
 
 
 def test_check_thresholds_rejects_bad_input():
+    """Valid thresholds pass; text, out-of-range values and an inverted food-cost band are each refused with a
+    message.
+    """
     good = {k: str(v) for k, v in gui_logic.read_thresholds().items()}
     vals, problems = gui_logic.check_thresholds(good)
     assert not problems and vals["max_daily_hours"] == 16
@@ -66,6 +73,7 @@ def test_check_thresholds_rejects_bad_input():
 
 
 def test_save_thresholds_keeps_comments_and_applies(config_copy, data):
+    """Saving thresholds keeps every comment in config.yaml, and the new limits take effect on the next run."""
     before = config_copy.read_text(encoding="utf-8")
     vals = gui_logic.read_thresholds()
     vals["wastage_pct_of_sales_warn"] = 1.0         # much stricter: more #11 warnings
@@ -82,6 +90,9 @@ def test_save_thresholds_keeps_comments_and_applies(config_copy, data):
 
 
 def test_run_validation_writes_report_and_summary(tmp_path, data):
+    """A run writes the report, and the summary counts outlets, never more than expected, with every file accounted
+    for.
+    """
     v, path = gui_logic.run_validation(data, WEEK, tmp_path / "reports")
     assert path.exists() and path.name == "exceptions_20261122.xlsx"
     s = gui_logic.summarise(v)
@@ -92,7 +103,9 @@ def test_run_validation_writes_report_and_summary(tmp_path, data):
 
 
 def test_report_open_in_excel_gives_a_clear_message(tmp_path, data, monkeypatch):
+    """If the report is open in Excel, the user gets a plain 'open in Excel' message rather than a stack trace."""
     def locked(self, path):
+        """Simulate Windows refusing to overwrite an open workbook."""
         raise PermissionError(13, "Permission denied")
     monkeypatch.setattr(validate.Validator, "write_report", locked)
     with pytest.raises(PermissionError, match="open in Excel"):
@@ -100,6 +113,7 @@ def test_report_open_in_excel_gives_a_clear_message(tmp_path, data, monkeypatch)
 
 
 def test_progress_reaches_the_end(data):
+    """The progress bar starts at zero, never goes backwards and reaches the end."""
     seen = []
     validate.Validator(data, WEEK).run(lambda d, n, msg: seen.append((d, n)))
     assert seen[0][0] == 0 and seen[-1][0] == seen[-1][1]

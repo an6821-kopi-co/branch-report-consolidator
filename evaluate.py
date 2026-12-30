@@ -31,6 +31,10 @@ CONTENT = {7, 8, 9, 10, 11, 12, 13, 14, 15,  # errors only visible by reading th
 
 
 def load_key(folder: Path):
+    """Read the generator's answer key: every planted error (week, outlet, sheet, row, rule) and the correct KPIs
+    and status per outlet. The key is written by generate_data.py at the same time as the data, so the app can
+    be scored against ground truth rather than against our own expectations.
+    """
     wb = load_workbook(folder / "_facilitator_only" / "answer_key.xlsx", read_only=True)
     planted = [r for r in wb["Planted errors"].iter_rows(min_row=2, values_only=True)]
     kpis = [r for r in wb["Correct KPIs"].iter_rows(min_row=2, values_only=True)]
@@ -38,10 +42,20 @@ def load_key(folder: Path):
 
 
 def week(s: str) -> dt.date:
+    """Parse a week-ending date as written in the answer key (dd/mm/yyyy, the Singapore convention used in the
+    generated files).
+    """
     return dt.datetime.strptime(s, "%d/%m/%Y").date()
 
 
 def evaluate(folder: Path, scope: set[str] | None) -> bool:
+    """Run the validator on every week in the key and score it: recall (planted errors caught), false positives
+    (flags with nothing planted) and outlet status agreement. Errors hidden by design are counted separately
+    as masked rather than missed: a structurally broken file is returned whole, and productivity is not judged
+    when days are missing. Scoring those as misses would reward the app for reading data it should not trust.
+    Returns True only with full recall, no false positives and every status matching, so it can gate a
+    release.
+    """
     planted, kpis = load_key(folder)
     weeks = sorted({week(r[2]) for r in planted} | {week(r[1]) for r in kpis})
     caught = missed = false_pos = status_ok = status_n = 0

@@ -39,7 +39,11 @@ HEADER_FILL, HEADER_FONT = PatternFill("solid", fgColor="3B2A20"), Font(bold=Tru
 
 # ---------- shared figures ----------
 def primary_files(v: Validator) -> dict:
-    """One file per outlet: the first one discovery kept (a duplicate copy is the second, and is Blocking)."""
+    """One file per outlet: the first one discovery kept (a duplicate copy is the second, and is Blocking).
+
+    Why: every figure and every note must come from exactly one file per outlet. Duplicates are blocked by rule
+    #3, and keeping the first file found makes the choice predictable.
+    """
     out = {}
     for f in v.files:
         out.setdefault(f.outlet, f)
@@ -47,7 +51,12 @@ def primary_files(v: Validator) -> dict:
 
 
 def outlet_kpis(v: Validator) -> list[dict]:
-    """One row per outlet in the master, in master order. Blocked or missing outlets carry no KPIs."""
+    """One row per outlet in the master, in master order. Blocked or missing outlets carry no KPIs.
+
+    Why: a file that is blocked, or whose content was skipped, contributes no figures at all, so nothing
+    untrusted reaches a total. Held entries are counted (open_holds) rather than hidden, so the deck and notes
+    can say how much is still waiting for HQ.
+    """
     files = primary_files(v)
     rows = []
     for code, m in v.outlets.items():
@@ -76,6 +85,11 @@ def outlet_kpis(v: Validator) -> list[dict]:
 
 
 def chain_kpis(v: Validator, kpis: list[dict] | None = None) -> dict:
+    """Chain-wide figures for the deck and the notes, from the outlets whose files counted. Sales and wastage are
+    summed. Productivity uses the median, so one unusual branch can't drag the chain figure. Food cost is
+    weighted by sales, because a simple average would give a small outlet the same weight as the busiest one.
+    Extra copies and open holds are counted so the deck can say what is still outstanding.
+    """
     kpis = kpis if kpis is not None else outlet_kpis(v)
     live = [k for k in kpis if k["live"]]
     sales = sum(k["sales"] for k in live)
@@ -98,7 +112,11 @@ def chain_kpis(v: Validator, kpis: list[dict] | None = None) -> dict:
 
 
 def row_issues(v: Validator) -> dict:
-    """(file, outlet sheet name, Excel row) -> the exceptions on that row."""
+    """(file, outlet sheet name, Excel row) -> the exceptions on that row.
+
+    Why: lets each consolidated row show its own exceptions and status, and lets the Exceptions sheet link
+    straight to the row, without searching the whole exception list for every row.
+    """
     out: dict = {}
     for e in v.exceptions:
         if e.row is not None:
@@ -107,6 +125,10 @@ def row_issues(v: Validator) -> dict:
 
 
 def row_status(r: dict, issues: list) -> str:
+    """The status shown on each consolidated row, in priority order: an HQ decision (accepted or rejected) wins,
+    then 'Held for review', then 'Warning', otherwise 'Counted'. The decision comes first because once HQ has
+    ruled, that is what the row's figures reflect.
+    """
     if r.get("_accepted"):
         return "Accepted by HQ"
     if r.get("_decision") == "Reject":
@@ -120,6 +142,10 @@ def row_status(r: dict, issues: list) -> str:
 
 # ---------- consolidated workbook ----------
 def _header(ws, headers, widths=None):
+    """Write a sheet's header row in the house style (filled, bold, wrapped), freeze it, and size the columns:
+    given widths, otherwise 10 to 40 characters based on the header. Shared by every sheet so the workbook reads
+    as one document.
+    """
     ws.append(headers)
     for c in ws[1]:
         c.fill, c.font = HEADER_FILL, HEADER_FONT
@@ -131,7 +157,13 @@ def _header(ws, headers, widths=None):
 
 
 def build_workbook(v: Validator, path: Path) -> Path:
-    """Write consolidated_<YYYYMMDD>.xlsx. If HQ's previous copy is there, it is kept as .prev.xlsx first."""
+    """Write consolidated_<YYYYMMDD>.xlsx. If HQ's previous copy is there, it is kept as .prev.xlsx first.
+
+    Why one workbook: HQ works in Excel, so everything needed to review the week sits in one place, every
+    exception links to its row, and decisions are made in the same file. The earlier copy is kept, so a rebuild
+    never loses the decisions HQ typed into it. The 'Row check' fingerprint lets a later run notice if a branch
+    changed a row after HQ decided on it.
+    """
     cfg = v.cfg
     names = cfg["error_names"]
     path = Path(path)
@@ -148,7 +180,8 @@ def build_workbook(v: Validator, path: Path) -> Path:
     issues = row_issues(v)
     wb = Workbook()
 
-    # Read me
+    # Read me: what each sheet is for, how to record a decision, and the settings in force. Placed first so
+    # anyone opening the file, including an auditor, knows how to read it without asking.
     ws = wb.active
     ws.title = "Read me"
     ws.column_dimensions["A"].width = 26
@@ -187,7 +220,8 @@ def build_workbook(v: Validator, path: Path) -> Path:
         ws.cell(r, 1).font = Font(bold=True)
         ws.cell(r, 2).alignment = Alignment(wrap_text=True, vertical="top")
 
-    # Outlet summary
+    # Outlet summary: one row per outlet in the master, including missing ones, so a gap is visible instead of
+    # silently absent. Coloured by status, matching the app and the notes.
     ws = wb.create_sheet("Outlet summary")
     head = ["Outlet", "Name", "Area", "Status", "Net sales (S$)", "Wastage (S$)", "Wastage %", "Labour hours",
             "Sales per labour hour (S$)"]
@@ -220,7 +254,9 @@ def build_workbook(v: Validator, path: Path) -> Path:
         c.font = Font(bold=True)
     ws.auto_filter.ref = f"A1:{ws.cell(1, len(head)).column_letter}{last}"
 
-    # data sheets
+    # Data sheets: every outlet's rows stacked per sheet type. Each row keeps its source file and row number
+    # (traceability), whether it is in the KPIs, its status and issue, an HQ decision dropdown, and a hidden
+    # fingerprint (Row check) used to spot later changes to the row.
     files = {f.path.name: f for f in v.files}
     link: dict = {}
     dv_ranges = []
@@ -283,7 +319,8 @@ def build_workbook(v: Validator, path: Path) -> Path:
         dv.add(rng)
         ws.add_data_validation(dv)
 
-    # Not consolidated
+    # Not consolidated: files kept out of the totals, with the reason (the blocking rules, or too many held
+    # rows). Listed separately so nobody mistakes a missing contribution for a zero.
     ws = wb.create_sheet("Not consolidated")
     _header(ws, ["Outlet", "File", "Why", "What the outlet must do"], {"File": 30, "Why": 60, "What the outlet must do": 60})
     nc_row = {}
@@ -305,7 +342,9 @@ def build_workbook(v: Validator, path: Path) -> Path:
         for c in row:
             c.alignment = Alignment(wrap_text=True, vertical="top")
 
-    # Exceptions, each linked to the cell it is about
+    # Exceptions: every finding with its severity and who it escalates to. Each one links to the exact row (or
+    # to Not consolidated or Outlet summary for file-level issues), so HQ can check the evidence in one click
+    # instead of hunting for it.
     ws = wb.create_sheet("Exceptions", 2)
     _header(ws, ["Outlet", "File", "Sheet", "Row", "Error #", "Error", "Severity", "Escalate to", "Detail",
                  "HQ decision", "Go to"], {"File": 26, "Error": 34, "Detail": 60, "HQ decision": 22})
@@ -389,11 +428,20 @@ def _audit_sheets(wb, v: Validator) -> None:
 
 
 def consolidated_path(out_dir: Path, week: dt.date) -> Path:
+    """Where the week's consolidated workbook goes. The week-ending date is in the name, so weeks never overwrite
+    each other and HQ can find any week by date.
+    """
     return Path(out_dir) / f"consolidated_{week:%Y%m%d}.xlsx"
 
 
 def read_decisions(path: Path, folder: Path | None = None) -> dict:
-    """HQ's Accept/Reject from a consolidated workbook -> {(file, outlet sheet, row): (decision, row check)}."""
+    """HQ's Accept/Reject from a consolidated workbook -> {(file, outlet sheet, row): (decision, row check)}.
+
+    Why the row check: a decision applies to the row as HQ saw it. If the branch resends a file and the row
+    changes, the stored fingerprint no longer matches, and the decision is dropped (and logged as such) rather
+    than applied to different numbers. Reading uses data_only and always closes the file, so it works while
+    Excel has it open and never locks it on Windows.
+    """
     path = Path(path)
     if not path.exists():
         return {}
@@ -422,6 +470,9 @@ def read_decisions(path: Path, folder: Path | None = None) -> dict:
 
 # ---------- Word notes ----------
 def _shade(cell, hex_fill):
+    """Shade a Word table cell. python-docx has no API for cell shading, so the w:shd element is added directly.
+    Used for the dark header row of the note tables.
+    """
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     tc = cell._tc.get_or_add_tcPr()
@@ -433,6 +484,10 @@ def _shade(cell, hex_fill):
 
 
 def _table(doc, head, rows, widths_cm):
+    """Add a table to a branch note in one consistent style: dark header, 10 pt text, fixed column widths. Widths
+    are set on both the grid and each cell, because Word reads the cell widths and LibreOffice reads the grid.
+    Without both, the table looks different depending on what the branch opens it in.
+    """
     from docx.shared import Cm, Pt, RGBColor
     t = doc.add_table(rows=1, cols=len(head))
     t.style = "Table Grid"
@@ -460,6 +515,9 @@ def _table(doc, head, rows, widths_cm):
 
 
 def _fmt(x, unit=""):
+    """Format a figure for a note: '-' for no value (never '0', which would mislead), whole dollars for money, two
+    decimals for percentages, thousands separators otherwise.
+    """
     if x is None:
         return "-"
     if unit == "S$":
@@ -482,6 +540,10 @@ def notes_stamp(v) -> str:
 
 
 def notes_current(v, out_dir: Path) -> bool:
+    """True if the notes folder was built from exactly this run and these targets, according to its stamp file. The
+    mailer checks this before attaching notes, so an email can never carry a note from an earlier run. A missing
+    or unreadable stamp counts as out of date, which is the safe default.
+    """
     p = Path(out_dir) / f"notes_{v.week_end:%Y%m%d}" / NOTES_STAMP
     try:
         return p.read_text(encoding="utf-8").strip() == notes_stamp(v)
@@ -490,7 +552,14 @@ def notes_current(v, out_dir: Path) -> bool:
 
 
 def build_notes(v: Validator, out_dir: Path) -> list[Path]:
-    """One Word note per outlet in the master, in notes_<YYYYMMDD>/."""
+    """One Word note per outlet in the master, in notes_<YYYYMMDD>/.
+
+    Why per-branch Word notes: branch managers aren't Excel users, so each gets one page in plain language:
+    their status, every issue with exactly what to do, what was escalated, how their week compares with the
+    chain and their own target, and the trend. HQ-only issues (#22, #24, #26) are left out because the branch
+    can't act on them. The footer says the branch's file was not changed, which is a promise the app keeps. The
+    stamp file written at the end lets the mailer check the notes match the latest run.
+    """
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Cm, Pt, RGBColor
@@ -522,6 +591,8 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
             stl = doc.styles[sname]
             stl.font.name, stl.font.size, stl.font.color.rgb = "Cambria", Pt(size), RGBColor(0x3B, 0x2A, 0x20)
 
+        # Header and status. The status sentence is written for the branch manager, not for HQ, and says what
+        # happens next.
         doc.add_paragraph("Weekly report feedback", style="Title")
         p = doc.add_paragraph()
         p.add_run(f"{k['code']}  {k['name']}").bold = True
@@ -537,6 +608,8 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
         r.bold, r.font.color.rgb = True, colours[k["status"]]
         p.add_run(status_text[k["status"]])
 
+        # What needs fixing: blocking issues first, then held, then warnings, each with the fix in plain words.
+        # Decisions HQ has already made are stated, so the branch knows the outcome.
         f = files.get(k["code"])
         mine = [e for e in v.exceptions if e.outlet == k["code"]]      # includes extra copies (#3)
         mine = [e for e in mine if e.error not in hq_only]
@@ -562,6 +635,9 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
             for e in esc:
                 doc.add_paragraph(f"{names.get(e.error)}: passed to your {escal[e.error].lower()}.", style="List Bullet")
 
+        # Week at a glance, only for branches whose file counted: their figure against the chain median, their
+        # quarter and HQ's own target for them. Comparison stays at chain level, with no ranking of named branches:
+        # the note is for improving, not for shaming.
         view = insights.outlet_view(v, hist, targets, k["code"])
         if k["live"]:
             doc.add_paragraph("Your week at a glance", style="Heading 1")
@@ -589,6 +665,8 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
             if png:
                 doc.add_picture(str(png), width=Cm(17))
 
+        # Trend over the last weeks, with gaps where a file was missing or unusable, never filled in, so a
+        # branch can't be shown figures it didn't report.
         if any(m["weeks_usable"] for m in view):
             doc.add_paragraph(f"Your last {len(hist['weeks'])} weeks", style="Heading 1")
             png = insights.chart_trend(view, hist["weeks"], k["code"], charts / f"{k['code']}_trend.png")
@@ -603,6 +681,8 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
                                             "The chain line is the median of all branches that week.")
             r.italic, r.font.size = True, Pt(9)
 
+        # Footer: when and from which file the note was produced, and a statement that the branch's own file was
+        # not changed.
         foot = doc.add_paragraph()
         foot.alignment = WD_ALIGN_PARAGRAPH.LEFT
         run = foot.add_run(f"Produced automatically by the {cfg['company']} report app on {dt.date.today():%d %b %Y}"
@@ -623,7 +703,12 @@ def build_notes(v: Validator, out_dir: Path) -> list[Path]:
 
 # ---------- run history (for the deck's trend slide) ----------
 def history(folder: Path, week: dt.date, current: Validator | None = None, weeks: int = 4) -> list[dict]:
-    """Chain KPIs for this week and up to `weeks`-1 earlier weeks found in the folder (oldest first)."""
+    """Chain KPIs for this week and up to `weeks`-1 earlier weeks found in the folder (oldest first).
+
+    Why the folder is scanned rather than a database: the outlet files themselves are the record, so the trend
+    can be rebuilt from them at any time. Only Sundays are used (weeks end on Sunday), so a misdated file can't
+    add a phantom week. Earlier weeks are cached and re-validated if any file changed.
+    """
     pattern = re.compile(validate.load_config(folder)["filename_pattern"])
     found = set()
     for p in (Path(folder) / "outlet_files").glob("*.xlsx"):

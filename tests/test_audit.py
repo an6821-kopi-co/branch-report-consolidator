@@ -23,6 +23,7 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample_input"
 
 @pytest.fixture
 def folder(tmp_path):
+    """A private copy of the example week, so a test can change files without affecting the others."""
     d = tmp_path / "in"
     shutil.copytree(EXAMPLE, d)
     return d
@@ -30,15 +31,20 @@ def folder(tmp_path):
 
 @pytest.fixture
 def info_log(caplog):
+    """Capture the app's log at INFO level, where the audit lines are written."""
     caplog.set_level(logging.INFO, logger="kopi")
     return caplog
 
 
 def _messages(caplog):
+    """The plain text of every captured log line."""
     return [r.getMessage() for r in caplog.records]
 
 
 def test_run_header_identifies_version_settings_and_user(folder, info_log):
+    """Every run starts with a header naming its run ID, app version, settings file fingerprint and user, so any
+    result can be traced to what produced it.
+    """
     v = validate.Validator(folder, WEEK).run()
     assert re.fullmatch(r"\d{8}-\d{6}", v.run_id)
     cfg = validate.config_path(folder)
@@ -51,6 +57,9 @@ def test_run_header_identifies_version_settings_and_user(folder, info_log):
 
 
 def test_every_input_is_fingerprinted(folder):
+    """Every file read (outlet files and HQ's inputs) is recorded with its size, time and a SHA-256 that matches
+    the file on disk.
+    """
     v = validate.Validator(folder, WEEK).run()
     names = {i["File"] for i in v.inputs}
     assert {f.path.name for f in v.files} <= names                       # every outlet file
@@ -61,6 +70,9 @@ def test_every_input_is_fingerprinted(folder):
 
 
 def test_one_log_line_per_outlet_with_its_rules(folder, info_log):
+    """Exactly one log line per outlet with its status and the rules it raised, so the log alone answers 'why is
+    KC34 provisional?'.
+    """
     v = validate.Validator(folder, WEEK).run()
     msgs = _messages(info_log)
     for f in v.files:
@@ -73,6 +85,7 @@ def test_one_log_line_per_outlet_with_its_rules(folder, info_log):
 
 
 def test_quiet_reruns_of_earlier_weeks_dont_flood_the_log(folder, info_log):
+    """Re-checking earlier weeks for the trends doesn't fill the log with old weeks' lines."""
     log = logging.getLogger("kopi")
     log.setLevel(logging.WARNING)            # what the trend and pattern checks do for earlier weeks
     try:
@@ -99,6 +112,7 @@ def _decide(path: Path, picks: list[str]) -> list[tuple]:
 
 
 def test_every_hq_decision_is_logged_and_listed(folder, tmp_path, info_log):
+    """Every HQ decision is logged and listed in the workbook's Decisions log with its outcome."""
     out = tmp_path / "out"
     v, _ = gui_logic.run_validation(folder, WEEK, out)
     book = outputs.build_workbook(v, outputs.consolidated_path(out, WEEK))
@@ -116,6 +130,9 @@ def test_every_hq_decision_is_logged_and_listed(folder, tmp_path, info_log):
 
 
 def test_decision_on_a_changed_row_is_logged_as_ignored(folder, tmp_path, info_log):
+    """A decision on a row the outlet has since changed is not applied, and the log says so with a warning, so HQ
+    never unknowingly approves different numbers.
+    """
     v = validate.Validator(folder, WEEK).run()
     e = next(e for e in v.exceptions if e.severity == "Held for review" and e.row)
     stale = {(e.file, e.sheet, e.row): ("Accept", "0" * 12)}           # fingerprint of an older version
@@ -125,16 +142,21 @@ def test_decision_on_a_changed_row_is_logged_as_ignored(folder, tmp_path, info_l
 
 
 def test_decision_for_a_row_that_no_longer_exists_is_listed(folder):
+    """A decision for a row that no longer exists is listed as not applied rather than silently dropped."""
     gone = {("OPS-KC01-20261122.xlsx", "Wastage log", 999): ("Reject", "abc")}
     v = validate.Validator(folder, WEEK, decisions=gone).run()
     assert v.decision_log[0]["Outcome"].startswith("Not applied: row not found")
 
 
 def test_safety_net_tells_hq_what_to_do(folder, monkeypatch):
+    """If a check crashes on one outlet, only that file is blocked (#26), the others are unaffected, and the
+    finding says what HQ should do.
+    """
     blocked = {f.outlet for f in validate.Validator(folder, WEEK).run().files if f.status == "Blocking"}
     real = validate.Validator.check_file
 
     def crash_on_kc05(self, f):
+        """Simulated bug: the file check crashes on KC05 only."""
         if f.outlet == "KC05":
             raise KeyError("Quantity")
         return real(self, f)
@@ -149,6 +171,7 @@ def test_safety_net_tells_hq_what_to_do(folder, monkeypatch):
 
 
 def test_workbook_carries_run_details_and_keeps_previous(folder, tmp_path, info_log):
+    """The workbook records the run details and inputs, and a rebuild keeps the previous copy."""
     out = tmp_path / "out"
     v, _ = gui_logic.run_validation(folder, WEEK, out)
     path = outputs.consolidated_path(out, WEEK)
@@ -166,6 +189,9 @@ def test_workbook_carries_run_details_and_keeps_previous(folder, tmp_path, info_
 
 
 def test_settings_save_logs_what_changed_and_who(tmp_path, monkeypatch, info_log):
+    """Saving thresholds logs each changed value (old and new) and who changed it, and keeps a backup of the
+    settings file.
+    """
     here = tmp_path / "app"
     here.mkdir()
     shutil.copy(validate.HERE / "config.yaml", here / "config.yaml")

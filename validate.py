@@ -57,6 +57,12 @@ NEXT_STEP_26 = ("Next step for HQ: this file is left out of the totals. Check th
 
 @dataclass
 class Exception_:
+    """One finding: which file, outlet, sheet and Excel row, which rule (error number), its severity and a
+    plain-words detail. Severity comes from config.yaml, not from code, so HQ can decide how strict a rule is.
+    'resolution' records what HQ decided on a held row, so the decision travels with the finding into the
+    workbook, the notes and the log. Named with a trailing underscore to avoid shadowing Python's built-in
+    Exception.
+    """
     file: str
     outlet: str
     sheet: str           # "(file)" for file-level errors
@@ -71,7 +77,11 @@ RESOLVED = ("Accepted by HQ", "Rejected by HQ")
 
 
 def file_sha256(path: Path) -> str:
-    """Content fingerprint of an input file: proves exactly which version a run checked."""
+    """Content fingerprint of an input file: proves exactly which version a run checked.
+
+    Why: if an outlet resends a file with the same name, the size and date may barely change, but the
+    fingerprint will. The run details can therefore prove which version of each file a result came from.
+    """
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 16), b""):
@@ -99,7 +109,10 @@ def build_hash() -> str:
 
 
 def run_user() -> str:
-    """Who ran the app (the Windows or Linux login), for the run header and the decision log."""
+    """Who ran the app (the Windows or Linux login), for the run header and the decision log.
+
+    Why: accountability. Every result and decision is tied to a named login rather than to 'the app'.
+    """
     try:
         return getpass.getuser()
     except Exception:
@@ -115,6 +128,11 @@ def fingerprint(row: dict) -> str:
 
 @dataclass
 class OutletFile:
+    """Everything read from one outlet's workbook: its Cover details, the rows of each sheet (each tagged with its
+    Excel row number and whether it is held), its status, and the branch's own submission time. 'skip_content'
+    marks a structurally broken file whose rows must not be read at all, because a renamed column or missing
+    sheet means the values can't be trusted.
+    """
     path: Path
     outlet: str = ""
     cover_week: dt.date | None = None
@@ -140,7 +158,11 @@ WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 
 
 def deadline(cfg: dict, week_end: dt.date) -> dt.datetime:
-    """When this week's files are due: the configured day after the Sunday the week ends, at the configured time."""
+    """When this week's files are due: the configured day after the Sunday the week ends, at the configured time.
+
+    Why from settings: each chain sets its own deadline (Monday 12:00 in both examples), in config.yaml or on
+    the Settings tab, so changing it never needs a code change.
+    """
     sub = cfg["submission"]
     days = WEEKDAYS.index(str(sub["deadline_day"]).strip().capitalize()) + 1     # Monday -> 1 ... Sunday -> 7
     hh, mm = (int(x) for x in str(sub["deadline_time"]).strip().split(":"))
@@ -156,6 +178,11 @@ def config_path(folder: Path | None = None) -> Path:
 
 
 def load_config(folder: Path | None = None) -> dict:
+    """Read the settings that drive every rule: thresholds, severities, sheet and column names, allowed values, the
+    email wording. Anything missing from an older config.yaml is filled in from DEFAULTS, so upgrading the app
+    never breaks a chain's settings file. Keys come back from YAML as text and are turned into rule numbers
+    here, once.
+    """
     cfg = yaml.safe_load(config_path(folder).read_text(encoding="utf-8"))
     cfg.setdefault("file_prefix", "OPS")
     for key, defaults in DEFAULTS.items():               # older config files: fill in the newer settings
@@ -166,7 +193,11 @@ def load_config(folder: Path | None = None) -> dict:
 
 
 def as_date(v) -> dt.date | None:
-    """openpyxl returns datetimes for date cells; anything else is treated as missing."""
+    """openpyxl returns datetimes for date cells; anything else is treated as missing.
+
+    Why so strict: a date typed as text ('3/11') could mean two different days, so it is never parsed and
+    guessed. The row is held instead, and the branch is asked to fix it.
+    """
     if isinstance(v, dt.datetime):
         return v.date()
     if isinstance(v, dt.date):
@@ -185,7 +216,11 @@ def pct(x: float) -> float:
 
 
 def read_table(ws) -> tuple[list[str], list[dict]]:
-    """Header row + rows as dicts keyed by header. Rows that are entirely empty are skipped."""
+    """Header row + rows as dicts keyed by header. Rows that are entirely empty are skipped.
+
+    Why by header: columns are found by name, not position, so a branch inserting a column doesn't shift every
+    value into the wrong field.
+    """
     rows = list(ws.iter_rows(values_only=True))
     if not rows:
         return [], []
@@ -221,6 +256,12 @@ def hq_table(path: Path, sheet: str | None = None) -> tuple[list, list[dict]]:
 
 
 class Validator:
+    """Checks one week of outlet files and produces the findings, statuses and figures everything else uses. The
+    order is fixed: find the files and record them, check each file's structure and rows, apply HQ's decisions,
+    cross-check against the till and between outlets, then set the statuses. Each step relies on the one before.
+    One object holds the whole run, so the workbook, notes, deck and emails all come from identical results.
+    Every run records its version, settings fingerprint, user and inputs for audit.
+    """
     def __init__(self, folder: Path, week_end: dt.date, scope: set[str] | None = None,
                  decisions: dict | None = None):
         """decisions: {(file name, sheet, Excel row): ("Accept" | "Reject", row fingerprint)} from HQ's
@@ -253,11 +294,18 @@ class Validator:
 
     # ---------- inputs HQ already holds ----------
     def _load_master(self, name: str, key: str) -> dict:
+        """Read an HQ master (outlets or items) as {code: row}, through the shared cache so a master is read once
+        per change.
+        """
         _, rows = hq_table(self.folder / name)
         return {r[key]: r for r in rows}
 
     def _load_pos(self) -> dict[tuple[str, dt.date], float]:
-        """POS export(s) in the folder -> {(outlet, date): net sales} for the run week only."""
+        """POS export(s) in the folder -> {(outlet, date): net sales} for the run week only.
+
+        Why only the run week: the export may cover more days, and counting a neighbouring week's sales would
+        overstate this week's ratios.
+        """
         pos = {}
         for p in self.folder.glob("POS_export_*.xlsx"):
             _, rows = hq_table(p)
@@ -268,6 +316,9 @@ class Validator:
         return pos
 
     def _load_recipes(self) -> dict[str, list[tuple[str, float, str]]]:
+        """Read recipes.xlsx as {menu code: [(item code, quantity, unit), ...]}, for the theoretical-usage side of
+        the stock check.
+        """
         _, rows = hq_table(self.folder / "recipes.xlsx", "Recipes")
         rec = {}
         for r in rows:
@@ -275,7 +326,11 @@ class Validator:
         return rec
 
     def _load_mix(self) -> dict[str, dict[str, tuple[str, float]]]:
-        """Product mix for the run week -> {outlet: {menu code: (menu item, qty sold)}}."""
+        """Product mix for the run week -> {outlet: {menu code: (menu item, qty sold)}}.
+
+        Why: the stock check needs how many of each menu item each outlet sold, to work out how much stock the
+        recipes should have used.
+        """
         mix = {}
         for p in self.folder.glob("POS_items_*.xlsx"):
             _, rows = hq_table(p)
@@ -287,7 +342,11 @@ class Validator:
         return mix
 
     def theoretical(self, outlet: str) -> dict[str, float]:
-        """Recipe quantity x items sold, converted to the stock unit (e.g. 18 g -> 0.018 kg)."""
+        """Recipe quantity x items sold, converted to the stock unit (e.g. 18 g -> 0.018 kg).
+
+        Why convert units: recipes are written in grams and millilitres, but stock is counted in kilograms and
+        litres, so both sides of the comparison must be in the same unit.
+        """
         conv = self.cfg["unit_conversions"]
         use = {}
         for code, (_, q) in self.mix.get(outlet, {}).items():
@@ -299,11 +358,20 @@ class Validator:
 
     def flag(self, f: OutletFile | None, sheet: str, row: int | None, err: int, detail: str,
              file_name: str | None = None, outlet: str | None = None) -> None:
+        """Record a finding. The severity is looked up from config.yaml at this one point, so a rule's strictness
+        can never differ between places in the code.
+        """
         self.exceptions.append(Exception_(file_name or (f.path.name if f else ""), outlet or (f.outlet if f else ""),
                                           sheet, row, err, self.cfg["severity"][err], detail))
 
     # ---------- 1. discovery: which files belong to this week (#1, #3) ----------
     def discover(self) -> None:
+        """Find this week's files and decide which belong to whom. Well-named files are taken first, so a correctly
+        named file wins over a stray copy. The outlet and week come from the Cover, not just the name. A second
+        file for the same outlet and week is blocked as a duplicate (#3). A misnamed file is still matched to
+        its outlet if its Cover says which (#1), so the outlet is told what to fix instead of being marked
+        missing. A file for another week is ignored.
+        """
         pattern = re.compile(self.cfg["filename_pattern"])
         seen: dict[tuple[str, dt.date], str] = {}
         candidates = sorted((self.folder / "outlet_files").glob("*.xlsx"),
@@ -333,7 +401,12 @@ class Validator:
                 self.files.append(f)
 
     def _open_cover(self, f: OutletFile) -> bool:
-        """Read the Cover sheet by label (column A) -> value (column B). False if unreadable."""
+        """Read the Cover sheet by label (column A) -> value (column B). False if unreadable.
+
+        Why by label: the Cover is found by its labels, not by cell positions, so a branch moving a row doesn't
+        break it. An unreadable workbook is blocked (#6), and the outlet code is recovered from the file name if
+        possible, so the branch can still be told.
+        """
         try:
             wb = load_workbook(f.path, read_only=False)
         except Exception as e:                                       # corrupt / not a workbook
@@ -356,6 +429,11 @@ class Validator:
 
     # ---------- 2. structure and content checks per file ----------
     def check_file(self, f: OutletFile) -> None:
+        """Structure first, content second. Cover-level problems (wrong week #5, old template #4) are reported
+        before sheet checks, so the branch sees the real cause even if a sheet is also missing. A structural
+        failure stops row checks, because rows read from the wrong layout would produce false findings. Then
+        each sheet's rows are checked, each step inside the safety net (_guard).
+        """
         if f.skip_content or not hasattr(f, "_wb"):
             return
         wb, s = f._wb, self.cfg["sheets"]
@@ -401,6 +479,12 @@ class Validator:
             self._check_incidents(f)
 
     def _check_wastage(self, f: OutletFile) -> None:
+        """Row checks on wastage: unknown item (#7), quantity not a positive number (#8), reason missing or not in
+        the list (#9), date outside the week (#10). Rows that can't be counted correctly (#7, #8, #10) are held
+        rather than dropped or guessed: they stay out of the totals until HQ accepts or rejects them, so one
+        typo never distorts the week and nothing is lost. A missing reason is a warning, because the cost is
+        still right; the branch is asked to complete it.
+        """
         sheet, allowed = self.cfg["sheets"]["wastage"], self.cfg["allowed_values"]["reason"]
         for r in f.wastage:
             qty, raw_d = r["Quantity"], r["Date"]
@@ -422,6 +506,11 @@ class Validator:
                 r["_held"] = True
 
     def _check_manpower(self, f: OutletFile) -> None:
+        """Row checks on hours: an impossible shift length (#12), and rostered staff with no actual hours and no
+        absence code (#13). A safety net first catches values that can't be read at all (not a date, not a
+        number, unknown absence code) and holds those rows with the exact reason (#25), so nothing unreadable
+        reaches the hours total.
+        """
         sheet, max_h = self.cfg["sheets"]["manpower"], self.cfg["thresholds"]["max_daily_hours"]
         for r in f.manpower:
             h, ros, code = r["Actual hours"], r["Rostered hours"], r["Absence code"]
@@ -453,7 +542,11 @@ class Validator:
                 r["_held"] = True
 
     def _last_closing(self, outlet: str) -> dict[str, object] | None:
-        """Last week's reported closing counts, from last week's file in the same folder (run history)."""
+        """Last week's reported closing counts, from last week's file in the same folder (run history).
+
+        Why from last week's file: the files themselves are the history, so no separate database has to be kept
+        in step with them.
+        """
         prev_week = self.week_end - dt.timedelta(days=7)
         prev = self.folder / "outlet_files" / f"{self.cfg['file_prefix']}-{outlet}-{prev_week:%Y%m%d}.xlsx"
         if not prev.exists():                                 # last week's file may have had a bad name (#1):
@@ -466,6 +559,10 @@ class Validator:
         return {r["Item code"]: r for r in rows}
 
     def _find_by_cover(self, outlet: str, week_end: dt.date) -> Path | None:
+        """Find a misnamed file whose Cover says it is this outlet's report for this week. Used so a branch that
+        only got the name wrong is told to rename the file, rather than being chased as missing. Files that
+        already match the pattern, and Windows copies, are skipped: they are handled by discovery.
+        """
         pattern = re.compile(self.cfg["filename_pattern"])
         for p in sorted((self.folder / "outlet_files").glob("*.xlsx")):
             if pattern.match(p.name) or " - Copy" in p.name:
@@ -480,6 +577,12 @@ class Validator:
         return None
 
     def _check_stock(self, f: OutletFile) -> None:
+        """Row checks on the stock take: the opening must match last week's closing (#16), a closing count larger
+        than opening plus received is impossible (#17), and every item must be counted (#18). Values that can't
+        be read, or items missing from the sheet, are caught by the safety net (#25). An item whose last count
+        was impossible is left out of the food-cost maths this week, because its opening figure inherits that
+        error; it is not flagged again.
+        """
         sheet, last = self.cfg["sheets"]["stock_take"], self._last_closing(f.outlet)
         impossible = lambda x: is_num(x["Opening qty"]) and is_num(x["Received qty"]) \
             and is_num(x["Closing counted qty"]) \
@@ -522,6 +625,10 @@ class Validator:
                                              + (f" and {len(missing) - 5} more" if len(missing) > 5 else ""))
 
     def _check_incidents(self, f: OutletFile) -> None:
+        """Row checks on the incident log: a serious incident (severity 3) with no action is escalated (#20), and
+        every food-safety incident is escalated (#21). Unreadable rows are held first by the safety net.
+        Escalations are warnings, not blocks: the figures still count, but the area manager must be told.
+        """
         sheet, allowed = self.cfg["sheets"]["incidents"], self.cfg["allowed_values"]
         for r in f.incidents:
             kind, sev, action, closed = r["Type"], r["Severity"], r["Action taken"], r["Closed (Y/N)"]
@@ -552,13 +659,18 @@ class Validator:
                 self.flag(f, sheet, r["_row"], 21, f"Food-safety incident: {r['Description'] or '(no description)'}")
 
     def incident_counts(self, f: OutletFile) -> dict:
+        """Incidents logged (excluding held rows), still open, and escalated, for the notes and the deck."""
         rows = [r for r in f.incidents if not r["_held"]]
         mine = [e for e in self.exceptions if e.file == f.path.name and e.error in (20, 21)]
         return {"incidents": len(rows), "open": sum(r["Closed (Y/N)"] == "N" for r in rows),
                 "escalations": len(mine)}
 
     def food_cost(self, f: OutletFile) -> dict | None:
-        """Actual vs theoretical usage at cost, counted rows only (held items left out of both sides)."""
+        """Actual vs theoretical usage at cost, counted rows only (held items left out of both sides).
+
+        Why both sides: a held item is excluded from both actual and theoretical usage, so leaving a row out
+        can't create a fake variance.
+        """
         if not f.stock:
             return None
         cost = lambda code: float(self.items[code]["Unit cost (S$)"])
@@ -578,16 +690,31 @@ class Validator:
 
     # ---------- 3. checks that need POS or the whole chain ----------
     def sales(self, outlet: str) -> float:
+        """The outlet's net sales for the week, from the POS export. The till, not the branch's own workbook, is
+        the source of truth for sales, so wastage and productivity ratios can't be inflated by a typo in the
+        branch's file.
+        """
         return sum(v for (o, d), v in self.pos.items() if o == outlet)
 
     def wastage_cost(self, f: OutletFile) -> float:
+        """Wastage cost at HQ's unit costs from the item master, counted rows only. Branches don't price their own
+        wastage, so every outlet is priced the same way and held rows are kept out.
+        """
         return sum(r["Quantity"] * float(self.items[r["Item code"]]["Unit cost (S$)"])
                    for r in f.wastage if not r["_held"])
 
     def hours(self, f: OutletFile) -> float:
+        """Actual hours worked in the week, counted rows only. A blank actual counts as zero hours; that case is
+        caught by #13.
+        """
         return sum(r["Actual hours"] or 0 for r in f.manpower if not r["_held"])
 
     def cross_checks(self) -> None:
+        """Checks that need more than one file or source. Per outlet: hours against till days (#14), wastage
+        against sales (#11), food cost and unexplained usage (#19, #23). Then across outlets: sales per labour
+        hour against the chain median (#15). The median is used so one extreme outlet can't hide others. Outlets
+        with missing days are left out of #15, because their productivity can't be judged.
+        """
         t = self.cfg["thresholds"]
         splh = {}
         for f in [f for f in self.files if not f.skip_content]:
@@ -621,6 +748,10 @@ class Validator:
                       file_name="(POS export)", outlet=o)
 
     def _cross_one(self, f: OutletFile, t: dict, splh: dict) -> None:
+        """The cross-checks for one outlet, run inside the safety net. Days with till sales but no hours make the
+        week's hours incomplete (#14); productivity is then not judged for that outlet, because a false outlier
+        would accuse the branch wrongly.
+        """
         sales = self.sales(f.outlet)
         days_with_hours = {as_date(r["Date"]) for r in f.manpower
                            if not r["_held"] and (r["Actual hours"] or 0) > 0}
@@ -652,6 +783,11 @@ class Validator:
 
     # ---------- 4. status ----------
     def set_status(self) -> None:
+        """Decide each file's status from its findings. Any blocking finding blocks the file. If more than the
+        configured share of any sheet's rows is held and still undecided, the file is blocked too: at that point
+        the figures that would remain aren't representative. Otherwise any open held row makes the file
+        Provisional. Rows HQ has already ruled on don't count towards the limit.
+        """
         limit = self.cfg["thresholds"]["held_rows_escalate_pct"]
         for f in self.files:
             mine = [e for e in self.exceptions if e.file == f.path.name]
@@ -693,6 +829,9 @@ class Validator:
         applied, seen = 0, set()
 
         def record(fname, outlet, sheet, row, decision, outcome, level=logging.INFO):
+            """Write one line to the decision log (shown in the workbook) and to the run log, so every HQ decision,
+            and what happened to it, is traceable.
+            """
             self.decision_log.append({"File": fname, "Outlet": outlet, "Sheet": sheet, "Row": row,
                                       "Decision": decision, "Outcome": outcome})
             log.log(level, "HQ decision: %s %s row %s -> %s: %s", fname, sheet, row, decision, outcome)
@@ -738,7 +877,11 @@ class Validator:
         log.info("%d HQ decisions applied (%d read)", applied, len(self.decision_log))
 
     def _guard(self, f: OutletFile, step: str, fn) -> None:
-        """Safety net #26: if any check crashes on a file, block that file and carry on with the others."""
+        """Safety net #26: if any check crashes on a file, block that file and carry on with the others.
+
+        Why: one malformed file must never stop 39 others from being checked. The crash is turned into a finding
+        on that file, with the step that failed, so it is visible and fixable rather than silent.
+        """
         try:
             fn()
         except Exception as e:                                 # deliberately broad: nothing may slip through
@@ -775,7 +918,14 @@ class Validator:
                 f.status = "Blocking"
 
     def run(self, progress=None) -> "Validator":
-        """progress(done, total, message), if given, is called as the run moves on (the GUI's progress bar)."""
+        """progress(done, total, message), if given, is called as the run moves on (the GUI's progress bar).
+
+        Why this order: each step depends on the one before. Inputs are recorded as soon as the files are found,
+        so the audit trail exists even if a later step fails. HQ's decisions are applied after the row checks,
+        which create the held rows they decide on, and before the statuses are set, so an accepted row can lift
+        a file from Provisional to OK in the same run. A final self-check confirms the results are consistent
+        before anything is built from them.
+        """
         tick = progress or (lambda *a: None)
         self.started, t0 = dt.datetime.now(), time.perf_counter()
         self.run_id = f"{self.started:%Y%m%d-%H%M%S}"
@@ -807,7 +957,10 @@ class Validator:
         return self
 
     def record_inputs(self) -> None:
-        """Size, modified time and SHA-256 of every file this run reads: the outlet files and HQ's inputs."""
+        """Size, modified time and SHA-256 of every file this run reads: the outlet files and HQ's inputs.
+
+        Why: an auditor can confirm, file by file, exactly what was read, even months later.
+        """
         paths = [(f.path, "Outlet file", f.outlet) for f in self.files]
         for pat in HQ_INPUTS:
             paths += [(p, "HQ input", "") for p in sorted(self.folder.glob(pat))]
@@ -839,7 +992,10 @@ class Validator:
             log.warning("%s: Missing (#2)", e.outlet)
 
     def status_table(self) -> tuple[list[str], list[list]]:
-        """One row per outlet file: status and KPIs. Shared by the report and the app's Outlet status tab."""
+        """One row per outlet file: status and KPIs. Shared by the report and the app's Outlet status tab.
+
+        Why shared: the app and the report show the same table, so they can't disagree.
+        """
         head = ["File", "Outlet", "Status", "Net sales (S$)", "Wastage counted (S$)", "Actual hours"]
         if self.tier2:
             head += ["Theoretical food cost %", "Actual food cost %", "Unexplained variance (S$)"]
@@ -863,7 +1019,11 @@ class Validator:
 
     # ---------- 5. output ----------
     def write_report(self, path: Path) -> None:
-        """Exceptions + file status. (The highlighted consolidated workbook is the outputs module.)"""
+        """Exceptions + file status. (The highlighted consolidated workbook is the outputs module.)
+
+        Why a separate report: it is the quick, rule-by-rule list HQ can send or file, while the consolidated
+        workbook is where HQ works.
+        """
         fills = {"Blocking": "F8CBAD", "Held for review": "FFE699", "Warning": "FFF2CC"}
         wb = Workbook()
         ws = wb.active
@@ -887,6 +1047,9 @@ class Validator:
 
 
 def main() -> None:
+    """Command line: validate one week of a data folder (optionally a few outlets, as for a pilot) and write the
+    exceptions report. This lets the rules run without the GUI, for testing and scripting.
+    """
     ap = argparse.ArgumentParser(description="Validate one week of outlet reports (Tier 1, Tier 2 stock take, Tier 3 incidents)")
     ap.add_argument("--in", dest="folder", type=Path, required=True)
     ap.add_argument("--week-end", type=dt.date.fromisoformat, required=True)

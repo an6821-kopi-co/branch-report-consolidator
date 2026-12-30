@@ -54,6 +54,9 @@ Source code, tests and documentation: https://github.com/an6821-kopi-co/branch-r
 
 
 def sha256(path: Path) -> str:
+    """SHA-256 of a file, read in 1 MB chunks so a large .exe or zip is never loaded into memory at once. These
+    hashes go in README.txt and SHA256SUMS.txt so anyone can check their download is the one CI built.
+    """
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -62,6 +65,11 @@ def sha256(path: Path) -> str:
 
 
 def build(version: str) -> None:
+    """Build the one-file app with PyInstaller and lay out the folder that ships with it. One file was chosen so
+    users can't break the app by moving parts of it. config.yaml, the setups and the examples stay as ordinary
+    files beside the .exe, so HQ can still change rules and thresholds without a rebuild. README.txt records
+    the .exe's hash.
+    """
     if APP_DIR.exists():
         shutil.rmtree(APP_DIR)
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
@@ -94,6 +102,10 @@ def build(version: str) -> None:
 
 
 def make_zip(version: str) -> Path:
+    """Zip the built app folder for the release, named with the version and platform. Leftovers from the
+    self-test (its log and result file) are removed first, so every download starts clean and contains nothing
+    from the build machine. SHA256SUMS.txt is then written beside the zip.
+    """
     for leftover in ("selftest.txt", "logs"):
         p = APP_DIR / leftover
         if p.is_dir():

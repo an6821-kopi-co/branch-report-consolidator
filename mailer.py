@@ -53,6 +53,11 @@ log = logging.getLogger("kopi")
 
 @dataclass
 class Draft:
+    """One email for one branch and week: who it goes to, the subject and body, the note attached, and whether it
+    was sent. 'note' records why a clean branch's email was left as a draft rather than sent (for example, a
+    placeholder address), so the log can explain every decision. 'ref' tags the draft with outlet and week, so
+    a later run can find and replace it instead of leaving an out-of-date draft behind.
+    """
     outlet: str
     kind: str                     # missing | blocking | provisional | ok
     to: str
@@ -67,14 +72,26 @@ class Draft:
 class _Keep(dict):
     """Unknown {placeholders} are left as they are instead of failing."""
     def __missing__(self, key):
+        """Return the placeholder unchanged, e.g. '{deadline}', so HQ sees which field was missing in the draft
+        instead of the app crashing.
+        """
         return "{" + key + "}"
 
 
 def fill(template: str, values: dict) -> str:
+    """Fill an email template's {placeholders} from values. HQ edits the wording in config.yaml, so a typo in a
+    placeholder must not stop the emails: unknown names are left visible (see _Keep) for HQ to spot in the
+    draft.
+    """
     return string.Formatter().vformat(template or "", (), _Keep(values))
 
 
 def kind_for(status: str, issues: list[str], overdue: bool, cfg: dict) -> str | None:
+    """Which email a branch gets this week, or None for no email. A missing file is only chased after the
+    deadline, so nobody is nagged early. Blocked and held files always get an email, because the branch has
+    something to fix. Clean branches get an acknowledgement only if the setting draft_for_ok is on. One
+    function decides this, so the app, the tracker and the log always agree.
+    """
     if status == "Missing":
         return "missing" if overdue else None
     if status == "Blocking":
@@ -123,6 +140,10 @@ def plan(v, out_dir: Path, now: dt.datetime | None = None) -> list[Draft]:
 
 
 def outlook_available() -> bool:
+    """True only on Windows with Outlook's COM library installed. Otherwise the app writes .eml drafts instead.
+    The check is done when emailing rather than at import, so the app still runs on a Mac or a PC without
+    Outlook.
+    """
     if not sys.platform.startswith("win"):
         return False
     try:
@@ -152,6 +173,10 @@ def _retire_old_eml(folder: Path, outlets: set[str]) -> list[str]:
 
 
 def _write_eml(drafts: list[Draft], folder: Path) -> list[Path]:
+    """Write each draft as a .eml file with its note attached. 'X-Unsent' makes Outlook and most mail apps open
+    it as a new message ready to send, so HQ reviews and sends it with one click. Earlier drafts for the same
+    outlets are moved aside first (_retire_old_eml), so only the current version can be sent.
+    """
     folder.mkdir(parents=True, exist_ok=True)
     _retire_old_eml(folder, {d.outlet for d in drafts})
     paths = []
@@ -172,7 +197,11 @@ def _write_eml(drafts: list[Draft], folder: Path) -> list[Path]:
 
 
 def _write_outlook(drafts: list[Draft], send: set[str] | None = None) -> int:
-    """Each draft goes to Outlook's Drafts folder, except outlets in `send`, which are sent."""
+    """Each draft goes to Outlook's Drafts folder, except outlets in `send`, which are sent.
+
+    Why tag drafts: each draft carries the outlet and week, so a later run can find and replace its own earlier
+    draft (see _retire_old_outlook) and never touches anything HQ wrote.
+    """
     import win32com.client
     app = win32com.client.Dispatch("Outlook.Application")
     send = send or set()
@@ -230,11 +259,17 @@ LOG_FIELDS = ["Run ID", "Logged at", "Run by", "Week ending", "Outlet", "Kind", 
 
 
 def email_log_path(out_dir: Path) -> Path:
+    """The email log: one CSV in the reports folder, appended to on every run. CSV was chosen because any tool
+    can open it and appending never rewrites past entries, which keeps the audit trail intact.
+    """
     return Path(out_dir) / "email_log.csv"
 
 
 def already_sent(out_dir: Path, week: dt.date) -> set[str]:
-    """Outlets whose email for this week was sent in an earlier run."""
+    """Outlets whose email for this week was sent in an earlier run.
+
+    Why: a clean branch is never emailed twice for the same week, however many times HQ re-runs the app.
+    """
     p = email_log_path(out_dir)
     if not p.exists():
         return set()
@@ -244,7 +279,11 @@ def already_sent(out_dir: Path, week: dt.date) -> set[str]:
 
 
 def emailed_this_week(out_dir: Path, week: dt.date) -> set[str]:
-    """Outlets that already have an email (sent or drafted) for this week in the log."""
+    """Outlets that already have an email (sent or drafted) for this week in the log.
+
+    Why: after HQ decides on a held row, the app uses this to offer to re-make that branch's email, because the
+    one it has carries the old note.
+    """
     p = email_log_path(out_dir)
     if not p.exists():
         return set()
@@ -253,7 +292,12 @@ def emailed_this_week(out_dir: Path, week: dt.date) -> set[str]:
 
 
 def send_check(d: Draft, cfg: dict, sent_before: set[str]) -> str:
-    """Empty if this email may be sent automatically; otherwise the reason it stays a draft."""
+    """Empty if this email may be sent automatically; otherwise the reason it stays a draft.
+
+    Why these guardrails: only clean ('ok') emails can ever go automatically, and only with automatic sending
+    switched on, a real address and no earlier send this week. Placeholder domains such as .example are refused,
+    so test data can never email anyone. Every refusal gives a reason, which goes in the email log.
+    """
     if d.kind != "ok":
         return "needs HQ review"
     if not cfg["email"].get("auto_send_ok", True):
@@ -269,7 +313,11 @@ def send_check(d: Draft, cfg: dict, sent_before: set[str]) -> str:
 
 
 def to_send(v, out_dir: Path, drafts: list[Draft], mode: str | None = None) -> list[Draft]:
-    """The drafts that would be sent automatically (the app asks HQ to confirm this batch first)."""
+    """The drafts that would be sent automatically (the app asks HQ to confirm this batch first).
+
+    Why: this is the batch HQ is shown and must confirm. Without Outlook on Windows nothing is sent, and the
+    clean drafts say why.
+    """
     mode = (mode or v.cfg["email"].get("email_mode") or "auto").lower()
     if mode not in ("outlook", "auto") or not outlook_available():
         for d in drafts:
@@ -287,6 +335,11 @@ def to_send(v, out_dir: Path, drafts: list[Draft], mode: str | None = None) -> l
 
 
 def _log_emails(v, out_dir: Path, drafts: list[Draft], skipped: list[Draft], now: dt.datetime) -> None:
+    """Append one line per email to the log: run ID, time, who ran it, outlet, kind, recipient, subject and
+    result (sent, drafted for review and why, or skipped because it was already sent). This is the record that
+    answers 'did we tell the branch, and when?'. If the CSV is open in Excel, the same lines are still in the
+    run log and the app says so, rather than losing them silently.
+    """
     p = email_log_path(out_dir)
     new = not p.exists()
     rows = []

@@ -28,12 +28,18 @@ WEEK = dt.date(2026, 11, 22)
 
 @pytest.fixture(scope="module")
 def clean(tmp_path_factory):
+    """Five clean weeks shared by the tests in this module (generated once, because generation is the slow part).
+    With no faults, any finding comes from the change a test makes.
+    """
     d = tmp_path_factory.mktemp("an") / "d"
     generate_data.run("full", d, 5, 0.0, 3, WEEK, answer_key=False)
     return d
 
 
 def scale(path: Path, sheet: str, col: str, factor: float) -> None:
+    """Multiply every number in one column of one sheet: a quiet, realistic distortion (e.g. all shifts 30% longer)
+    that no single-row rule would catch.
+    """
     wb = load_workbook(path)
     ws = wb[sheet]
     i = [c.value for c in ws[1]].index(col) + 1
@@ -45,10 +51,14 @@ def scale(path: Path, sheet: str, col: str, factor: float) -> None:
 
 
 def untouched_outlet(v) -> "validate.OutletFile":
+    """An outlet with no findings at all, so a test's change is the only thing unusual about it."""
     return next(f for f in v.files if f.status == "OK" and not any(e.outlet == f.outlet for e in v.exceptions))
 
 
 def test_modified_z():
+    """The statistic itself: one clear outlier scores above 3.5 and the rest don't, identical values give no
+    scores, and the spread floor stops tiny differences looking extreme.
+    """
     z = anomaly.modified_z([10, 11, 9, 10, 10, 30])
     assert z[-1] > 3.5 and all(abs(x) < 3.5 for x in z[:-1])
     assert anomaly.modified_z([5, 5, 5, 5]) == [None] * 4                  # no spread: nothing is unusual
@@ -56,11 +66,15 @@ def test_modified_z():
 
 
 def test_quiet_on_normal_weeks(clean):
+    """Clean data raises at most one finding. A detector that cries wolf every week would be ignored."""
     v = validate.Validator(clean, WEEK).run()
     assert len(anomaly.detect(v, clean)) <= 1
 
 
 def test_finds_inflated_hours_that_no_rule_catches(clean, tmp_path):
+    """The reason the feature exists: hours inflated by 30%, with every shift still under the 16-hour limit, pass
+    every rule but are caught as unusual productivity.
+    """
     d = tmp_path / "d"
     shutil.copytree(clean, d)
     v0 = validate.Validator(d, WEEK).run()
@@ -74,6 +88,9 @@ def test_finds_inflated_hours_that_no_rule_catches(clean, tmp_path):
 
 
 def test_rules_unchanged_with_it_on_or_off(clean, tmp_path):
+    """Turning the detector on or off changes no finding, status or figure, so it can never alter the week's
+    results, only add questions.
+    """
     d = tmp_path / "d"
     shutil.copytree(clean, d)
     on, _ = gui_logic.run_validation(d, WEEK, tmp_path / "r1")
@@ -89,6 +106,7 @@ def test_rules_unchanged_with_it_on_or_off(clean, tmp_path):
 
 
 def test_held_and_blocked_figures_take_no_part(tmp_path):
+    """Outlets with held or blocked data are never reported as unusual, because their figures are incomplete."""
     d = tmp_path / "d"
     generate_data.run("full", d, 3, 0.5, 11, WEEK, answer_key=False)
     v = validate.Validator(d, WEEK).run()
@@ -98,6 +116,7 @@ def test_held_and_blocked_figures_take_no_part(tmp_path):
 
 
 def test_metric_a_rule_flagged_is_not_repeated(clean, tmp_path):
+    """When a rule already flags a metric (here wastage, #11), the detector doesn't report it again."""
     d = tmp_path / "d"
     shutil.copytree(clean, d)
     v0 = validate.Validator(d, WEEK).run()
@@ -109,6 +128,7 @@ def test_metric_a_rule_flagged_is_not_repeated(clean, tmp_path):
 
 
 def test_outputs_show_the_findings(clean, tmp_path):
+    """Findings reach the outputs: the workbook's Unusual patterns sheet and the deck's actions."""
     d = tmp_path / "d"
     shutil.copytree(clean, d)
     v0 = validate.Validator(d, WEEK).run()
@@ -122,6 +142,9 @@ def test_outputs_show_the_findings(clean, tmp_path):
 
 
 def test_setup_without_stock_take(tmp_path):
+    """A chain with no stock take is only checked on the metrics it has (wastage and productivity), and clean data
+    stays quiet.
+    """
     d = tmp_path / "mm"
     generate_data.run("full", d, 4, 0.0, 5, WEEK, answer_key=False, setup="minimart")
     v = validate.Validator(d, WEEK).run()

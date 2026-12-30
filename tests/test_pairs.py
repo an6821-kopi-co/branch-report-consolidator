@@ -28,10 +28,12 @@ OUTLETS = [f"KC{i:02d}" for i in range(1, 41)]
 
 
 def week_ends(n):
+    """The last n week-ending dates, oldest first."""
     return [WEEK - dt.timedelta(weeks=w) for w in range(n)][::-1]
 
 
 def generate_and_score(folder, n_weeks, plan, seed=6821):
+    """Generate data with a fixed fault plan and score the app against its answer key."""
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         generate_data.run("full", folder, n_weeks, 0.0, seed, WEEK, plan_override=plan)
@@ -69,6 +71,10 @@ def same_file_plan():
 
 
 def test_every_pair_in_one_file(tmp_path):
+    """Every combination of two fault types planted in the same file, on purpose rather than by chance: each must
+    still be caught, apart from combinations that are impossible by construction (e.g. #6 removes the sheet a
+    #12 would be on).
+    """
     plan = same_file_plan()
     assert sum(len(v) == 2 for v in plan.values()) == N_PAIRS
     ok, log = generate_and_score(tmp_path, N_WEEKS, plan)
@@ -98,6 +104,9 @@ def cross_week_runs():
 
 
 def test_every_fault_then_stock_take_next_week(tmp_path):
+    """Every file fault followed by a stock-take fault the next week: checks that the cross-week stock rules still
+    work after a bad week.
+    """
     plans, w3 = cross_week_runs()
     assert sum(len([k for k in p if k[1] == w3]) for p in plans) == 6 * (len(FILE_FAULTS) + 1)
     for i, plan in enumerate(plans):

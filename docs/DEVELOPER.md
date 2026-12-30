@@ -18,6 +18,10 @@ Design notes, rules and the test strategy for the Kopi & Co branch report consol
 | `setups/minimart.yaml` | GreenBasket's rules and its example-data catalogue: the second ready-made setup |
 | `packaging/build_app.py`, `.github/workflows/release.yml` | The Windows app: PyInstaller build, self-test, zip, attached to each GitHub Release |
 
+### How the code is documented
+
+Every module opens with a docstring saying what it is for. Every function and class, tests included, has a docstring that says what it does and why it is done that way: the business rule it serves, the edge case it guards against, or the design choice and its trade-off (often in a "Why:" paragraph). Longer functions and modules are split into commented sections (`# ---------- ... ----------`) that say what each part is for. Comments explain reasons, not syntax.
+
 ## Setup
 
 ```

@@ -102,7 +102,11 @@ def build_item_master(rng: random.Random, cfg: dict | None = None) -> list[dict]
 
 
 def build_outlets(rng: random.Random, cfg: dict) -> list[dict]:
-    """40 outlets KC01..KC40, 8 per area, each with its own sales level and productivity."""
+    """40 outlets KC01..KC40, 8 per area, each with its own sales level and productivity.
+
+    Why each outlet has its own level: real branches differ in size and efficiency, so the chain median and the
+    outlier checks are tested against realistic spread, not 40 identical shops.
+    """
     g = cfg["generator"]
     prefix = g.get("code_prefix", "KC")
     outlets, n = [], 0
@@ -188,47 +192,78 @@ def simulate_week(rng: random.Random, cfg: dict, outlet: dict, items: list[dict]
 #    Row-level faults tag the row ("_faults"); the Excel row number is resolved at write time.
 # ---------------------------------------------------------------------------
 def f01_bad_filename(rng, cfg, ow, items):
+    """Plant fault #1: a file name that doesn't follow the naming pattern, as written by someone who typed their
+    own name. The validator can't tell which outlet and week such a file belongs to, so it is a file-level
+    fault.
+    """
     ow["filename"] = f"{ow['outlet']['code']} ops report {ow['week_end']:%d%m}.xlsx"
     ow["file_faults"].append((1, f"File name does not follow {cfg.get('file_prefix', 'OPS')}-<Code>-<YYYYMMDD>.xlsx"))
 
 def f02_missing_file(rng, cfg, ow, items):
+    """Plant fault #2: no file at all from this outlet. This is the most common real problem, and it tests that
+    missing outlets are listed and chased, not silently left out of the totals.
+    """
     ow["skip_file"] = True
     ow["file_faults"].append((2, "Outlet sent no file this week"))
 
 def f03_duplicate(rng, cfg, ow, items):
+    """Plant fault #3: the same outlet and week sent twice, like Windows' 'file - Copy.xlsx'. This tests that only
+    one file counts and the copy is blocked, so the outlet's sales aren't counted twice.
+    """
     ow["duplicate"] = True
     ow["file_faults"].append((3, "Same outlet and week submitted twice (Windows 'Copy' file)"))
 
 def f04_old_template(rng, cfg, ow, items):
+    """Plant fault #4: an old template version whose wastage column has a different name. Branches often keep last
+    quarter's file, and this tests that the app refuses to guess at renamed columns.
+    """
     ow["template_version"] = "v1.4"
     ow["wastage_headers"] = [("Waste Reason" if h == "Reason" else h) for h in ow["wastage_headers"]]
     ow["file_faults"].append((4, "Old template v1.4: column 'Reason' is named 'Waste Reason'"))
 
 def f05_wrong_week_end(rng, cfg, ow, items):
+    """Plant fault #5: the Cover's week-ending date is the Saturday, an easy slip. This tests that the file's own
+    date has to agree with the week being checked.
+    """
     ow["cover_week_end"] = ow["week_end"] - dt.timedelta(days=1)          # a Saturday
     ow["file_faults"].append((5, "Cover week-ending date is a Saturday"))
 
 def f06_missing_sheet(rng, cfg, ow, items):
+    """Plant fault #6: a required sheet (Manpower hours) is deleted. This tests that a structurally incomplete file
+    is blocked as a whole rather than half-read.
+    """
     ow["drop_sheet"] = cfg["sheets"]["manpower"]
     ow["file_faults"].append((6, "'Manpower hours' sheet missing"))
 
 def f07_unknown_item(rng, cfg, ow, items):
+    """Plant fault #7: a wastage row with an item code that isn't in the item master, such as a new festive item HQ
+    hasn't added. Such a row can't be priced, so it must be held, not counted at zero.
+    """
     row = rng.choice(ow["wastage"])
     row.update({"Item code": "IT999", "Item name": "Festive special (new)"})
     row["_faults"].append((7, "Item code IT999 not in item master"))
 
 def f08_bad_quantity(rng, cfg, ow, items):
+    """Plant fault #8: a quantity that is text ('2kg'), zero or negative, chosen at random. These are the three
+    ways quantities really go wrong when typed by hand.
+    """
     row = rng.choice(ow["wastage"])
     bad = rng.choice(["text", "zero", "negative"])
     row["Quantity"] = {"text": f"{row['Quantity']}{row['Unit']}", "zero": 0, "negative": -row["Quantity"]}[bad]
     row["_faults"].append((8, f"Quantity is {bad}: {row['Quantity']!r}"))
 
 def f09_blank_reason(rng, cfg, ow, items):
+    """Plant fault #9: a wastage row with no reason. HQ needs the reason to act on wastage, so the row must be
+    flagged for the branch to complete.
+    """
     row = rng.choice(ow["wastage"])
     row["Reason"] = None
     row["_faults"].append((9, "Wastage reason left blank"))
 
 def f10_date_outside_week(rng, cfg, ow, items):
+    """Plant fault #10: a row dated eight days before the week ends, i.e. in the previous week. This tests that
+    rows from the wrong week aren't counted twice.
+    """
     row = rng.choice(ow["wastage"])
     row["Date"] = ow["week_end"] - dt.timedelta(days=8)
     row["_faults"].append((10, f"Date {row['Date']:%d %b} is outside the reporting week"))
@@ -240,6 +275,9 @@ def f11_wastage_spike(rng, cfg, ow, items):
     sales = sum(p["net_sales"] for p in ow["pos"])
     by_code = {i["code"]: i for i in items}
     def cost() -> float:                                                    # current weekly wastage cost
+        """Current weekly wastage cost of the outlet, counting only rows that can be priced. Used to size the spike
+        so it adds a realistic share of sales.
+        """
         return sum(r["Quantity"] * by_code[r["Item code"]]["unit_cost"] for r in ow["wastage"]
                    if r["Item code"] in by_code and isinstance(r["Quantity"], (int, float)) and r["Quantity"] > 0)
     pricey = [i for i in items if i["unit_cost"] >= 2]                     # keeps quantities believable
@@ -259,18 +297,28 @@ def f11_wastage_spike(rng, cfg, ow, items):
     ow["file_faults"].append((11, f"{spike_reason} all week pushes wastage above the threshold share of POS sales"))
 
 def f12_impossible_hours(rng, cfg, ow, items):
+    """Plant fault #12: an impossible shift, either 18 hours or -4 hours. Overtime is recalculated so the row is
+    otherwise consistent, so the only thing wrong is the hours themselves.
+    """
     row = rng.choice([r for r in ow["manpower"] if not r["Absence code"]])
     row["Actual hours"] = rng.choice([18.0, -4.0])
     row["Overtime hours"] = max(0.0, row["Actual hours"] - row["Rostered hours"])
     row["_faults"].append((12, f"Actual hours {row['Actual hours']} is impossible"))
 
 def f13_no_actual_no_code(rng, cfg, ow, items):
+    """Plant fault #13: a rostered person with no actual hours and no absence code, which leaves it unclear whether
+    they worked. Rows already used by #12 are avoided, because blanking one would erase that planted error while
+    the answer key still lists it.
+    """
     # not a row #12 already broke: blanking it would erase that error while the key still lists it
     row = rng.choice([r for r in ow["manpower"] if not r["Absence code"] and not r["_faults"]])
     row["Actual hours"], row["Overtime hours"] = None, None
     row["_faults"].append((13, "Rostered staff with no actual hours and no absence code"))
 
 def f14_zero_hours_day(rng, cfg, ow, items):
+    """Plant fault #14: a whole day of manpower rows missing (the Wednesday) while the till shows sales. This is a
+    file-level fault, because the week's total hours are incomplete.
+    """
     day = ow["week_end"] - dt.timedelta(days=4)                              # Wednesday
     ow["manpower"] = [r for r in ow["manpower"] if r["Date"] != day]
     ow["file_faults"].append((14, f"No manpower rows on {day:%a %d %b} although POS shows sales"))
@@ -302,7 +350,11 @@ FAULTS = {1: f01_bad_filename, 2: f02_missing_file, 3: f03_duplicate, 4: f04_old
 # 4. Writers
 # ---------------------------------------------------------------------------
 def write_table(ws, headers: list[str], rows: list[dict], keys: list[str] | None = None) -> None:
-    """Header row + data rows; `keys` maps columns to dict keys when headers were renamed (fault #4)."""
+    """Header row + data rows; `keys` maps columns to dict keys when headers were renamed (fault #4).
+
+    Why `keys`: an old-template file (#4) has renamed headers, but its rows are the same records. Mapping the
+    column to its key writes the old header over the correct data, exactly as a real old template would look.
+    """
     ws.append(headers)
     for c in ws[1]:
         c.font, c.fill = HEADER_FONT, HEADER_FILL
@@ -317,7 +369,12 @@ def write_table(ws, headers: list[str], rows: list[dict], keys: list[str] | None
 
 
 def write_outlet_workbook(path: Path, ow: dict, cfg: dict) -> list[dict]:
-    """Write one outlet workbook; return answer-key rows with resolved Excel row numbers."""
+    """Write one outlet workbook; return answer-key rows with resolved Excel row numbers.
+
+    Why row numbers are resolved here: faults tag their rows before writing, and only at write time is each
+    row's Excel position known. The answer key therefore points at the exact cell a marker or the app should
+    flag.
+    """
     wb = Workbook()
     cover = wb.active
     cover.title = cfg["sheets"]["cover"]
@@ -357,7 +414,11 @@ def write_outlet_workbook(path: Path, ow: dict, cfg: dict) -> list[dict]:
 
 
 def write_simple_xlsx(path: Path, sheets: dict[str, tuple[list[str], list[list]]]) -> None:
-    """Write {sheet name: (headers, rows)} to one workbook."""
+    """Write {sheet name: (headers, rows)} to one workbook.
+
+    Why a separate writer: masters, POS exports and answer keys are plain tables, so they need none of the
+    outlet template's formatting.
+    """
     wb = Workbook()
     wb.remove(wb.active)
     for name, (headers, rows) in sheets.items():
@@ -432,6 +493,9 @@ def submission_time(cfg: dict, code: str, week_end: dt.date, seed: int) -> dt.da
 
 
 def last_sunday(today: dt.date) -> dt.date:
+    """The most recent Sunday before today, never today itself: weeks end on Sunday, and a week still in progress
+    isn't ready to report.
+    """
     return today - dt.timedelta(days=(today.weekday() + 1) % 7 or 7)
 
 
@@ -439,7 +503,11 @@ SETUPS_DIR = HERE / "setups"
 
 
 def setups() -> dict[str, str]:
-    """Ready-made setups: {name: company} for every setups/<name>.yaml (the cafe is the main config.yaml)."""
+    """Ready-made setups: {name: company} for every setups/<name>.yaml (the cafe is the main config.yaml).
+
+    Why read from files: adding a chain is a new YAML file in setups/, with no code change, which shows the app
+    isn't built around one company.
+    """
     out = {}
     for p in sorted(SETUPS_DIR.glob("*.yaml")):
         out[p.stem] = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("company", p.stem)
@@ -493,6 +561,10 @@ def run(mode: str, out: Path, weeks: int, fault_rate: float, seed: int, week_end
             paths[o["code"]] = (level, w_trend, s_trend)
 
     def drift_for(code: str, i: int) -> dict | None:
+        """This outlet's slow drift for week i of the run, centred on the middle week so the oldest and newest
+        weeks differ the most. Some outlets improve, some hold steady and some worsen, which gives the 8-week
+        trend charts and the suggested targets something real to show. None for an outlet with no drift path.
+        """
         if code not in paths:
             return None
         level, w, sp = paths[code]
@@ -608,7 +680,11 @@ def run(mode: str, out: Path, weeks: int, fault_rate: float, seed: int, week_end
 
 
 def write_kit_sheets(out: Path) -> None:
-    """Blank master consolidation sheet and the timing log for testers."""
+    """Blank master consolidation sheet and the timing log for testers.
+
+    Why: the timing test compares the app with a person doing the same job by hand, so testers need the blank
+    sheet they would consolidate into and a log to record their times.
+    """
     write_simple_xlsx(out / "master_consolidation_BLANK.xlsx", {
         "Wastage": (["Outlet code", "Date", "Item code", "Item name", "Category", "Quantity", "Unit",
                      "Unit cost (S$)", "Wastage cost (S$)", "Reason"], []),
@@ -633,6 +709,11 @@ def write_kit_sheets(out: Path) -> None:
 
 
 def main() -> None:
+    """Command line for the generator. 'kit' mode writes the small set of files used in the manual timing test.
+    'full' mode writes many weeks for all outlets with faults planted at the chosen rate. A fixed seed makes
+    every data set reproducible, so a result can always be re-created and checked. The answer key is written
+    unless --no-answer-key is given.
+    """
     ap = argparse.ArgumentParser(description="Kopi & Co sample-data generator (Tier 1; full mode adds Tier 2 stock take and Tier 3 incidents)")
     ap.add_argument("--mode", choices=["kit", "full"], default="kit")
     ap.add_argument("--out", type=Path, default=Path("timing_test_kit"))

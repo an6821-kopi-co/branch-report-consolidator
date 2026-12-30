@@ -49,10 +49,16 @@ SHORT = {"wastage_pct": "Wastage (% of sales)", "splh": "Sales per labour hour (
 
 
 def measures(v) -> list[tuple]:
+    """The measures that apply to this data set. Food cost and unexplained stock need the stock-take sheets (Tier
+    2), so they are left out for a chain without them, rather than shown as blanks.
+    """
     return [m for m in MEASURES if v.tier2 or not m[5]]
 
 
 def fmt(x, unit: str) -> str:
+    """Format a figure for the notes, emails and targets sheet: '-' when there is no value, so a missing week never
+    reads as zero, money to the cent and percentages to two decimals.
+    """
     if x is None:
         return "-"
     return f"S${x:,.2f}" if unit == "S$" else f"{x:.2f}%"
@@ -60,6 +66,11 @@ def fmt(x, unit: str) -> str:
 
 # ---------- history (cached, fingerprinted) ----------
 def _week_fingerprint(folder: Path, week: dt.date) -> str:
+    """A fingerprint of everything that decides a week's figures: the app version, the settings file, that week's
+    outlet files and HQ's input files (SHA-256 of each). Targets are left out because they don't change a week's
+    figures. If any of these changes, the cached figures for that week are recomputed, so the trend in a note
+    can't show stale numbers.
+    """
     folder = Path(folder)
     h = hashlib.sha256(validate.APP_VERSION.encode())
     cfg = folder / "config.yaml" if (folder / "config.yaml").exists() else validate.HERE / "config.yaml"
@@ -74,7 +85,13 @@ def _week_fingerprint(folder: Path, week: dt.date) -> str:
 
 
 def week_kpis(folder: Path, week: dt.date) -> list[dict]:
-    """Every branch's figures for one earlier week (as checked then, no HQ decisions), from the cache if valid."""
+    """Every branch's figures for one earlier week (as checked then, no HQ decisions), from the cache if valid.
+
+    Why a cache: the notes need eight weeks of history, and re-validating 40 outlets for seven earlier weeks on
+    every run would take minutes. The cache is trusted only while the fingerprint of every input still matches.
+    Earlier weeks are shown as checked at the time, without later HQ decisions, so a past week's figures don't
+    shift.
+    """
     import outputs
     folder = Path(folder)
     cache = folder / CACHE_DIR / f"kpis_{week:%Y%m%d}.json"
@@ -111,7 +128,11 @@ _CHAIN: dict = {}
 
 
 def week_chain(folder: Path, week: dt.date) -> dict:
-    """Chain KPIs for an earlier week, from the same fingerprinted cache as week_kpis."""
+    """Chain KPIs for an earlier week, from the same fingerprinted cache as week_kpis.
+
+    Why: the trend slide in the deck needs chain figures for earlier weeks. They are read from the same
+    fingerprinted cache as the outlet figures, so both always agree.
+    """
     chain = dict(_week_chain(folder, week))
     if isinstance(chain.get("week"), str):              # JSON keeps dates as text
         chain["week"] = dt.date.fromisoformat(chain["week"][:10])
@@ -119,6 +140,9 @@ def week_chain(folder: Path, week: dt.date) -> dict:
 
 
 def _week_chain(folder: Path, week: dt.date) -> dict:
+    """Chain figures for an earlier week, from the in-memory store or the cache file. A cache written before chain
+    figures were stored is deleted and rebuilt rather than trusted with a missing field.
+    """
     folder = Path(folder)
     cache = folder / CACHE_DIR / f"kpis_{week:%Y%m%d}.json"
     week_kpis(folder, week)                             # makes or validates the cache entry
@@ -133,6 +157,10 @@ def _week_chain(folder: Path, week: dt.date) -> dict:
 
 
 def earlier_weeks(folder: Path, week: dt.date, weeks: int) -> list[dt.date]:
+    """Up to `weeks` week-ending dates before this one that have outlet files in the folder, oldest first. The
+    folder's own files decide what history exists. gui_logic is imported inside the function because it imports
+    this module (avoids a circular import).
+    """
     import gui_logic
     return sorted(w for w in gui_logic.available_weeks(folder) if w < week)[-weeks:] if weeks > 0 else []
 
@@ -148,6 +176,9 @@ def history(v, weeks: int = WEEKS) -> dict:
 
 
 def series(hist: dict, code: str, key: str) -> list[float | None]:
+    """One branch's values for one measure across the history weeks. None for a week where its file was missing or
+    didn't count: the chart shows a gap rather than inventing a value.
+    """
     out = []
     for rows in hist["rows"]:
         k = next((r for r in rows if r["code"] == code), None)
@@ -156,12 +187,19 @@ def series(hist: dict, code: str, key: str) -> list[float | None]:
 
 
 def chain_median(rows: list[dict], key: str) -> float | None:
+    """The chain median of a measure across branches whose files counted. The median is used rather than the mean,
+    so one extreme branch can't move the benchmark every other branch is compared with.
+    """
     vals = [r[key] for r in rows if r.get("live") and r.get(key) is not None]
     return round(statistics.median(vals), 2) if vals else None
 
 
 def quarter(rows: list[dict], code: str, key: str, better: str) -> str:
-    """Which quarter of this week's branches the branch is in (top = best). No ranks are shown."""
+    """Which quarter of this week's branches the branch is in (top = best). No ranks are shown.
+
+    Why quarters rather than ranks: a branch learns roughly where it stands without a league table that names
+    and shames. Fewer than 8 branches gives '-', because quarters of a tiny group mean little.
+    """
     vals = sorted(((r[key], r["code"]) for r in rows if r.get("live") and r.get(key) is not None),
                   reverse=(better == "high"))
     codes = [c for _, c in vals]
@@ -172,7 +210,12 @@ def quarter(rows: list[dict], code: str, key: str, better: str) -> str:
 
 
 def direction(values: list[float | None], better: str) -> str:
-    """Plain-words trend over the usable weeks (least-squares slope), or why none is claimed."""
+    """Plain-words trend over the usable weeks (least-squares slope), or why none is claimed.
+
+    Why a fitted slope rather than first week against last: one unusual week at either end can't reverse the
+    reported trend. Fewer than MIN_TREND_WEEKS usable weeks gives no claim at all, because a trend from two
+    points is noise.
+    """
     pts = [(i, x) for i, x in enumerate(values) if x is not None]
     if len(pts) < MIN_TREND_WEEKS:
         return f"not enough history yet ({len(pts)} usable week{'s' if len(pts) != 1 else ''})"
@@ -188,6 +231,10 @@ def direction(values: list[float | None], better: str) -> str:
 
 
 def met(value, target, better: str) -> bool | None:
+    """Whether a figure meets its target: at or below for 'lower is better' measures (wastage, food cost), at or
+    above for 'higher is better' ones (sales per labour hour). None if either value is missing, so 'not met' is
+    never claimed without evidence.
+    """
     if value is None or target is None:
         return None
     return value <= target if better == "low" else value >= target
@@ -195,6 +242,10 @@ def met(value, target, better: str) -> bool | None:
 
 # ---------- targets: suggested by the app, set by HQ ----------
 def _headers(ms):
+    """Column headers of targets.xlsx: for each measure, the app's suggestion next to HQ's own target, then who set
+    it, when and why. Suggestion and decision sit side by side, so HQ can see the starting point but the target
+    is always HQ's choice.
+    """
     head = ["Outlet code", "Outlet name"]
     for _, label, unit, better, *_ in ms:
         head += [f"Suggested: {label}", f"HQ target: {label}"]
@@ -202,7 +253,12 @@ def _headers(ms):
 
 
 def suggestions(v, hist: dict | None = None) -> dict:
-    """Each branch's average over the last 8 weeks (usable weeks only): HQ's starting point, never applied."""
+    """Each branch's average over the last 8 weeks (usable weeks only): HQ's starting point, never applied.
+
+    Why an average, and why never applied: an outlet's own recent performance is a fair, explainable starting
+    point. The target itself is HQ's decision, so suggestions only appear in grey on the sheet until HQ types a
+    value.
+    """
     hist = hist or history(v)
     out = {}
     for code in v.outlets:
@@ -214,7 +270,11 @@ def suggestions(v, hist: dict | None = None) -> dict:
 
 
 def make_targets_sheet(v, hist: dict | None = None) -> Path:
-    """Write or refresh targets.xlsx in the data folder: suggestions in grey, HQ's columns kept as they are."""
+    """Write or refresh targets.xlsx in the data folder: suggestions in grey, HQ's columns kept as they are.
+
+    Why refresh rather than overwrite: HQ's own entries, who set them and their notes are carried over exactly
+    as typed, so refreshing the suggestions can never lose a target HQ set.
+    """
     from openpyxl import Workbook
     from openpyxl.comments import Comment
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -287,7 +347,11 @@ def make_targets_sheet(v, hist: dict | None = None) -> Path:
 
 def read_targets(path: Path, outlets: dict, raw: bool = False) -> tuple[dict, list[str]]:
     """HQ's targets {code: {measure: value}}. Bad entries are ignored and reported, never guessed.
-    raw=True (refreshing the sheet): HQ's entries exactly as typed, valid or not, plus who set them."""
+    raw=True (refreshing the sheet): HQ's entries exactly as typed, valid or not, plus who set them.
+
+    Why never guess: a target that is not a number or outside the plausible range is reported to HQ and
+    ignored, because a typo such as 40 instead of 4.0 must not quietly turn every week into 'not met'.
+    """
     from openpyxl import load_workbook
     path = Path(path)
     if not path.exists():
@@ -331,7 +395,12 @@ def read_targets(path: Path, outlets: dict, raw: bool = False) -> tuple[dict, li
 
 
 def load_targets(v) -> dict:
-    """Read HQ's targets for this run, log any problems and every change since the last run (traceability)."""
+    """Read HQ's targets for this run, log any problems and every change since the last run (traceability).
+
+    Why log changes: targets change what a branch is told, so every change since the last run (outlet, measure,
+    old and new value) is written to the run log, with the targets file's fingerprint, as part of the audit
+    trail.
+    """
     path = Path(v.folder) / TARGETS_FILE
     targets, problems = read_targets(path, v.outlets)
     for p in problems:
@@ -366,7 +435,11 @@ def load_targets(v) -> dict:
 
 # ---------- what the note and the email say ----------
 def outlet_view(v, hist: dict, targets: dict, code: str) -> list[dict]:
-    """One entry per measure: this week, chain, quarter, target, met, 8-week series and direction."""
+    """One entry per measure: this week, chain, quarter, target, met, 8-week series and direction.
+
+    Why one view: the note, the email headline and the charts all read from this one list, so they can't
+    disagree about a branch's figures.
+    """
     now = hist["rows"][-1]
     out = []
     for key, label, unit, better, _r, _t in measures(v):
@@ -385,7 +458,11 @@ def outlet_view(v, hist: dict, targets: dict, code: str) -> list[dict]:
 
 
 def headline(view: list[dict]) -> str:
-    """One line for the email: each figure, with its target where HQ has set one."""
+    """One line for the email: each figure, with its target where HQ has set one.
+
+    Why one line: the email body stays short and the attached note carries the detail. Measures with no figure
+    this week are skipped rather than shown as blanks.
+    """
     parts = []
     for m in view:
         if m["value"] is None:
@@ -402,6 +479,9 @@ OUTLET, CHAIN, TARGET, INK = "#6F4E37", "#9AA5B1", "#2E7D32", "#3B2A20"
 
 
 def _plt():
+    """Matplotlib set up for drawing to files with no window (the 'Agg' backend), so charts work inside the
+    packaged app and on a server. The style is set once: small fonts and light axes, to suit a printed A4 note.
+    """
     import matplotlib
     matplotlib.use("Agg")                                # no window: draw straight to a file
     import matplotlib.pyplot as plt
@@ -414,6 +494,10 @@ _FIGS: dict = {}                 # one figure per chart shape, reused for every 
 
 
 def _week_fig(n: int):
+    """Build the reusable figure for the 'this week' chart: one small bar panel per measure (branch and chain
+    median), with a dashed target line. Built once per number of measures and refilled for each branch, because
+    creating a matplotlib figure 40 times is much slower than updating one.
+    """
     plt = _plt()
     fig, axes = plt.subplots(1, n, figsize=(6.7, 1.7), dpi=150)
     axes = list(axes) if n > 1 else [axes]
@@ -432,7 +516,11 @@ def _week_fig(n: int):
 
 
 def chart_week(view: list[dict], code: str, path: Path) -> Path | None:
-    """This week: the branch against the chain median, with HQ's target as a line."""
+    """This week: the branch against the chain median, with HQ's target as a line.
+
+    Why bars against the chain median, with no other branches named: the branch sees whether it is above or
+    below typical, and how far from its own target, without a ranking.
+    """
     view = [m for m in view if m["value"] is not None]
     if not view:
         return None
@@ -464,6 +552,10 @@ def chart_week(view: list[dict], code: str, path: Path) -> Path | None:
 
 
 def _trend_fig(n: int, weeks: tuple):
+    """Build the reusable figure for the trend chart: one panel per measure with the chain median, the branch's
+    line and the target. Every week is labelled with its date, slanted so eight dates fit. Built once per shape
+    and refilled for each branch, for speed.
+    """
     plt = _plt()
     fig, axes = plt.subplots(1, n, figsize=(6.7, 2.3), dpi=150)
     axes = list(axes) if n > 1 else [axes]
@@ -484,7 +576,11 @@ def _trend_fig(n: int, weeks: tuple):
 
 
 def chart_trend(view: list[dict], weeks: list[dt.date], code: str, path: Path) -> Path | None:
-    """Last 8 weeks: the branch (gaps where its file didn't count), the chain median and HQ's target."""
+    """Last 8 weeks: the branch (gaps where its file didn't count), the chain median and HQ's target.
+
+    Why gaps: weeks when the branch's file was missing or blocked are left blank rather than joined up, so the
+    line never shows figures the branch didn't report.
+    """
     key = ("trend", len(view), tuple(weeks))
     if key not in _FIGS:
         _FIGS[key] = _trend_fig(len(view), tuple(weeks))
@@ -515,7 +611,11 @@ def chart_trend(view: list[dict], weeks: list[dt.date], code: str, path: Path) -
 
 
 def context(v) -> tuple[dict, dict]:
-    """(history, HQ targets) for this run, worked out once and shared by the notes and the emails."""
+    """(history, HQ targets) for this run, worked out once and shared by the notes and the emails.
+
+    Why share it: history and targets are worked out once per run and stored on the run, so all 40 notes and all
+    40 emails use identical figures, and the history isn't read 80 times.
+    """
     ctx = getattr(v, "_insights", None)
     if ctx is None:
         ctx = (history(v), load_targets(v))

@@ -45,6 +45,11 @@ REPEAT_WEEKS = 4
 
 @dataclass
 class FollowUp:
+    """What the Follow-up tab shows after a run: the tracker's path, the week and its deadline, every row in the
+    tracker, what to chase today and the repeat branches. 'saved' is False when the tracker couldn't be
+    written (for example, it was open in Excel). The app then still shows the position but warns that the file
+    on disk is behind, rather than failing the run.
+    """
     path: Path
     week: dt.date
     deadline: dt.datetime
@@ -54,6 +59,10 @@ class FollowUp:
     saved: bool = True
 
     def counts(self) -> dict:
+        """The five numbers on the Follow-up tab and in the deck: branches missing past the deadline, late files,
+        files to resend (blocked or held), open items to chase and repeat branches. Counted from this week's
+        rows only, so earlier weeks can't inflate the chase list.
+        """
         this = [r for r in self.rows if r["Week ending"] == self.week]
         return {"missing_overdue": sum(r["Status"] == "Missing" and (r["Overdue (days)"] or 0) > 0 for r in this),
                 "late": sum((r["Hours late"] or 0) > 0 for r in this),
@@ -62,11 +71,19 @@ class FollowUp:
 
 
 def tracker_path(out_dir: Path) -> Path:
+    """Where the tracker lives: one file in the reports folder, kept across weeks. A single file builds the
+    history that the repeat-branch count needs, and HQ always knows where to find it.
+    """
     return Path(out_dir) / NAME
 
 
 def received_time(f, cfg: dict) -> dt.datetime | None:
-    """When HQ counts the file as received: the Cover's Submitted on, or the file's saved time (config)."""
+    """When HQ counts the file as received: the Cover's Submitted on, or the file's saved time (config).
+
+    Why a choice: some chains go by the branch's own Submitted on field, others by when the file was saved into
+    the folder, which the branch doesn't type in. HQ chooses in the settings, and the tracker's Read me says
+    which rule is in force.
+    """
     if cfg["submission"]["received_time"] == "cover":
         s = f.submitted
         if isinstance(s, dt.datetime):
@@ -80,7 +97,11 @@ def received_time(f, cfg: dict) -> dt.datetime | None:
 
 
 def branch_issues(v, code: str) -> list[str]:
-    """What the branch itself must fix: blocking and held entries not yet decided by HQ, by error name."""
+    """What the branch itself must fix: blocking and held entries not yet decided by HQ, by error name.
+
+    Why only these: warnings and HQ-only issues need nothing from the branch, so the email and the tracker list
+    just what the branch must do.
+    """
     names = v.cfg["error_names"]
     counts: dict[int, int] = {}
     for e in v.exceptions:
@@ -91,7 +112,11 @@ def branch_issues(v, code: str) -> list[str]:
 
 
 def week_rows(v, now: dt.datetime) -> list[dict]:
-    """This week's position for every branch in the master."""
+    """This week's position for every branch in the master.
+
+    Why every branch: a branch that sent nothing still gets a row (Missing), so it is chased instead of being
+    absent from the list.
+    """
     due = validate.deadline(v.cfg, v.week_end)
     files = outputs.primary_files(v)
     rows = []
@@ -114,6 +139,12 @@ def week_rows(v, now: dt.datetime) -> list[dict]:
 
 
 def _read(path: Path) -> list[dict]:
+    """Read the tracker's 'All weeks' sheet back into rows, so a new run keeps what earlier runs knew (first
+    status, when a file was received, when HQ emailed). Dates come back from Excel as datetimes and are turned
+    back into dates so the keys match. A missing file or sheet gives an empty history rather than an error.
+    The workbook is always closed, because Windows won't let the tracker be saved over a file that is still
+    open.
+    """
     if not path.exists():
         return []
     wb = load_workbook(path, read_only=True)
@@ -137,7 +168,11 @@ def _read(path: Path) -> list[dict]:
 
 
 def merge(old: dict | None, new: dict, now: dt.datetime) -> dict:
-    """Carry what the tracker already knew (first status, when flagged, versions, when cleared, emails)."""
+    """Carry what the tracker already knew (first status, when flagged, versions, when cleared, emails).
+
+    Why carry these: the tracker must remember that a branch was late or blocked even after it fixed the file,
+    otherwise repeat problems would disappear from the record.
+    """
     bad = ("Missing", "Blocking", "Provisional")
     if old is None:
         new.update({"First status": new["Status"], "Versions": 1 if new["File check"] else 0,
@@ -160,7 +195,11 @@ def merge(old: dict | None, new: dict, now: dt.datetime) -> dict:
 
 
 def next_step(r: dict, cfg: dict, now: dt.datetime) -> tuple[str, float | None]:
-    """(what HQ does next, days overdue) for one row."""
+    """(what HQ does next, days overdue) for one row.
+
+    Why: each row tells HQ what to do now (chase, wait for the resend, decide held entries, nothing) and how
+    overdue it is, so the Open items list can be worked through from the top.
+    """
     days = int(cfg["submission"]["resend_within_days"])
     if r["Status"] == "Missing":
         if now < r["Deadline"]:
@@ -181,6 +220,12 @@ def next_step(r: dict, cfg: dict, now: dt.datetime) -> tuple[str, float | None]:
 
 
 def repeat_branches(rows: list[dict], weeks: int = REPEAT_WEEKS) -> list[dict]:
+    """Branches with a problem (late, missing, blocked or held) in two or more of the last few weeks
+    (REPEAT_WEEKS, 4 by default). Two weeks is the threshold because one bad week happens to anyone, while a
+    pattern is worth a phone call rather than another email. Both the first status and the current one count,
+    so a branch that fixed its file after a nudge still shows the problem happened. Sorted with the worst
+    first.
+    """
     recent = sorted({r["Week ending"] for r in rows})[-weeks:]
     out = {}
     for r in rows:
@@ -204,6 +249,11 @@ def repeat_branches(rows: list[dict], weeks: int = REPEAT_WEEKS) -> list[dict]:
 
 
 def _write(path: Path, rows: list[dict], fu: "FollowUp", cfg: dict) -> None:
+    """Write the tracker workbook: a Read me sheet explaining every tab and the settings in force, then Open
+    items, All weeks and Repeat branches. The tracker is rebuilt in full on every run rather than edited in
+    place: this is simpler and can't leave half-updated rows, and _read/merge keep everything earlier runs
+    knew. The Read me says plainly that edits made in the file are overwritten, so nobody relies on them.
+    """
     wb = Workbook()
     rd = wb.active
     rd.title = "Read me"
@@ -226,6 +276,10 @@ def _write(path: Path, rows: list[dict], fu: "FollowUp", cfg: dict) -> None:
     rd.column_dimensions["A"].width, rd.column_dimensions["B"].width = 18, 110
 
     def table(title, head, data, widths=None):
+        """Add one formatted sheet: bold header, status colours that match the app, Singapore date formats,
+        sensible column widths, a frozen header row and a filter. Shared by every tab so the tracker looks and
+        works the same throughout.
+        """
         ws = wb.create_sheet(title)
         ws.append(head)
         for c in ws[1]:
@@ -307,7 +361,11 @@ def update(v, out_dir: Path, folder: Path | None = None, now: dt.datetime | None
 
 
 def mark_emailed(out_dir: Path, week: dt.date, outlets: list[str], when: dt.datetime | None = None) -> None:
-    """Record that HQ's email drafts were made, so the resend deadline runs from the email."""
+    """Record that HQ's email drafts were made, so the resend deadline runs from the email.
+
+    Why: the branch can only be expected to resend after it has been told, so the resend clock starts when the
+    email went out, not when the week ended.
+    """
     path = tracker_path(out_dir)
     rows = _read(path)
     when = (when or dt.datetime.now()).replace(microsecond=0)

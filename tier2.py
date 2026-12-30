@@ -83,7 +83,11 @@ TIER2_FAULTS = [16, 17, 18, 19, 23, 24]
 
 
 def check_menu(items_by_code: dict) -> None:
-    """Fail fast if a recipe points at an unknown item or uses a unit that can't convert."""
+    """Fail fast if a recipe points at an unknown item or uses a unit that can't convert.
+
+    Why: a wrong recipe would make every outlet's stock look wrong. Failing at generation time catches it before
+    any data is written.
+    """
     for code, name, _, _, recipe in MENU:
         for item, _, unit in recipe:
             assert item in items_by_code, f"{code} {name}: unknown item {item}"
@@ -91,13 +95,21 @@ def check_menu(items_by_code: dict) -> None:
 
 
 def recipe_rows() -> tuple[list[list], list[list]]:
+    """The menu and recipe tables for recipes.xlsx, flattened from MENU: one row per menu item, and one row per
+    ingredient of each item. Keeping MENU as the single source means the stock-take check and the generated
+    data can never disagree about a recipe.
+    """
     menu = [[c, n, cat, p] for c, n, cat, p, _ in MENU]
     rec = [[c, n, item, q, u] for c, n, _, _, r in MENU for item, q, u in r]
     return menu, rec
 
 
 def outlet_mix(rng2: random.Random) -> dict[str, float]:
-    """Revenue share per menu item for one outlet: category share split unevenly across its items."""
+    """Revenue share per menu item for one outlet: category share split unevenly across its items.
+
+    Why uneven: each outlet sells a different mix, so the theoretical usage differs between outlets the way it
+    does in real cafés.
+    """
     mix = {}
     for cat, share in CATEGORY_SHARE.items():
         codes = [m[0] for m in MENU if m[2] == cat]
@@ -126,6 +138,10 @@ def simulate_items(rng2, ow: dict, mix: dict, items_by_code: dict) -> tuple[list
 
 
 def _round_count(x: float, unit: str):
+    """Round a counted quantity the way staff would record it: whole pieces for 'pcs', two decimals for kg and L.
+    Never negative, because a physical count can't be below zero (a negative value is planted deliberately
+    elsewhere).
+    """
     return max(0, round(x)) if unit == "pcs" else max(0.0, round(x, 2))
 
 
@@ -199,7 +215,10 @@ def stock_take(rng2, ow: dict, items: list[dict], theo: dict, state: dict, plan2
 
 
 def plant_unknown_menu_item(rng2, ow: dict, pos_item_rows: list[list]) -> None:
-    """Error #24: the POS sold a menu item that has no recipe (a festive special nobody set up)."""
+    """Error #24: the POS sold a menu item that has no recipe (a festive special nobody set up).
+
+    Why: tests that a sale without a recipe is held (#24) rather than silently ignored in the stock maths.
+    """
     day = rng2.choice(ow["pos"])["date"]
     qty = rng2.randint(8, 25)
     pos_item_rows.append([ow["outlet"]["code"], day, "M99", "Festive special", qty, round(qty * 8.9, 2)])
@@ -207,7 +226,11 @@ def plant_unknown_menu_item(rng2, ow: dict, pos_item_rows: list[list]) -> None:
 
 
 def stock_kpis(ow: dict, items_by_code: dict, theo: dict, sales: float, week: set, cfg: dict) -> dict:
-    """Correct Tier 2 KPIs, computed from what was REPORTED, with held rows excluded (same rule as validator)."""
+    """Correct Tier 2 KPIs, computed from what was REPORTED, with held rows excluded (same rule as validator).
+
+    Why from what was reported: the answer key must match what a correct validator would compute from the file,
+    not what was simulated, otherwise planted faults would look like app errors.
+    """
     held_codes, held = set(), 0
     for r in ow["stock"]:
         if any(e in (16, 17, 18) for e, _ in r["_faults"]):

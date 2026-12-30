@@ -48,19 +48,30 @@ MARK_CELL, MARK_ROW = "#e8574a", "#fdf0d5"         # the issue viewer: the bad c
 
 
 class QueueLogHandler(logging.Handler):
-    """Sends log records to the window through the queue (never touches widgets from a thread)."""
+    """Sends log records to the window through the queue (never touches widgets from a thread).
+
+    Why: the run happens in a background thread, and tkinter widgets may only be changed from the main thread.
+    """
 
     def __init__(self, q: queue.Queue):
+        """Keep the queue and set a short time-stamped format for the Log tab. The full date is in the log file."""
         super().__init__()
         self.q = q
         self.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s %(message)s", "%H:%M:%S"))
 
     def emit(self, record):
+        """Put the formatted record on the queue. tkinter isn't thread-safe, so a background run must never touch a
+        widget directly. The window reads the queue in _poll.
+        """
         self.q.put(("log", self.format(record), record.levelno))
 
 
 def open_path(path: Path) -> None:
-    """Open a file or folder with the computer's default program (Excel for .xlsx)."""
+    """Open a file or folder with the computer's default program (Excel for .xlsx).
+
+    Why the platform split: Windows, Mac and Linux each have their own way to open a file with its default
+    program.
+    """
     if sys.platform.startswith("win"):
         os.startfile(path)  # noqa: S606 - opening the user's own report
     else:
@@ -87,7 +98,17 @@ def open_at_cell(path: Path, sheet: str | None, cell: str | None) -> None:
 
 
 class App(tk.Tk):
+    """The HQ window. Everything slow (validation, rebuilding outputs, emailing, generating data) runs in a
+    background thread and reports through a queue. The window therefore never freezes, and only _poll updates
+    widgets. The App holds the current run (self.validator) and shows it in tabs: Summary, Outlet status,
+    Exceptions with the issue viewer, Follow-up, Unusual patterns, Settings and Log. The App decides nothing
+    about the data itself: it calls gui_logic, which can be tested without a window.
+    """
     def __init__(self, folder: Path | None = None):
+        """Set up the window, the message queue and the state, build the tabs, attach the Log tab to the app's
+        logger, and open the given folder (or the built-in example), so a first-time user sees a working week
+        straight away. Checks for changed inputs start three seconds after opening.
+        """
         super().__init__()
         self.title(APP_TITLE)
         self.geometry("1180x800")
@@ -122,8 +143,11 @@ class App(tk.Tk):
         self.after(100, self._poll)
         self.after(3000, self._watch_inputs)
 
-    # ---------- layout ----------
+    # ---------- layout: the window and its tabs, in the order of HQ's weekly job ----------
     def _style(self):
+        """One look for the whole app: the 'clam' theme where available (consistent on Windows, Mac and Linux),
+        large figures on the summary tiles, and a bold Validate button so the main action is obvious.
+        """
         s = ttk.Style(self)
         if "clam" in s.theme_names():
             s.theme_use("clam")
@@ -135,6 +159,10 @@ class App(tk.Tk):
         s.configure("Horizontal.TProgressbar", background="#2e7d32", troughcolor="#e8e8e8")
 
     def _build(self):
+        """The top bar (folder, week, output folder, Validate, the Open buttons and the freshness line), the
+        progress bar and the tabs. The order follows the weekly job: choose the week, validate, review, open the
+        outputs.
+        """
         top = ttk.Frame(self, padding=(12, 10, 12, 4))
         top.pack(fill="x")
         self.title_var = tk.StringVar(value=APP_TITLE)
@@ -211,6 +239,10 @@ class App(tk.Tk):
         self._build_log()
 
     def _build_summary(self):
+        """Summary tab: eight tiles covering who reported, statuses, escalations, wastage and productivity. The
+        first question each week is 'is the data complete and can we trust it?', so status counts come before
+        performance.
+        """
         f = ttk.Frame(self.tabs, padding=12)
         self.tabs.add(f, text="Summary")
         self.tiles = {}
@@ -229,6 +261,9 @@ class App(tk.Tk):
         self.summary_note.grid(row=2, column=0, columnspan=4, sticky="w", padx=6, pady=(12, 0))
 
     def _tree(self, parent, columns, widths):
+        """A sortable table with scrollbars, used by every list in the app. Clicking a header sorts by it, and the
+        wide text columns stretch.
+        """
         frame = ttk.Frame(parent)
         frame.pack(fill="both", expand=True)
         tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="browse")
@@ -246,6 +281,9 @@ class App(tk.Tk):
         return tree
 
     def _build_status(self):
+        """Outlet status tab: one row per outlet with its status and KPIs, a status filter and a find box.
+        Double-clicking an outlet jumps to its exceptions, so 'why is KC34 provisional?' is one click away.
+        """
         f = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(f, text="Outlet status")
         bar = ttk.Frame(f)
@@ -276,6 +314,10 @@ class App(tk.Tk):
         self.status_tree.bind("<Return>", self.show_outlet_exceptions)
 
     def _build_exceptions(self):
+        """Exceptions tab: filters by severity, rule, outlet and free text, the list of findings, and the issue
+        viewer below it. The viewer shows the branch's actual rows with the problem cells marked, plus Accept,
+        Reject and Clear for held rows. HQ can judge every finding on its evidence without opening files.
+        """
         f = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(f, text="Exceptions")
         bar = ttk.Frame(f)
@@ -311,7 +353,7 @@ class App(tk.Tk):
         panes.add(viewer, weight=0)
         self._build_viewer(viewer)
 
-    # ---------- issue viewer ----------
+    # ---------- issue viewer: judge each finding on the branch's own rows, and decide held rows ----------
     def _build_viewer(self, f):
         """Below the exceptions list: the selected issue in the outlet's own sheet, the bad cell marked, what
         to do about it, and (for a held row) HQ's Accept / Reject. Read-only: the outlet's file is never changed."""
@@ -365,10 +407,15 @@ class App(tk.Tk):
         self.iv_current = None
 
     def selected_issue(self):
+        """The finding selected in the Exceptions list, or None."""
         sel = self.ex_tree.selection()
         return self._ex_items.get(sel[0]) if sel else None
 
     def show_issue(self):
+        """Show the selected finding in the viewer: rule, detail, fix and the surrounding rows with the problem
+        cells highlighted. Accept and Reject are enabled only for held rows, because only those wait for an HQ
+        decision. Blocking and warning findings are fixed by the branch, not decided by HQ.
+        """
         e = self.selected_issue()
         self.iv_current = None
         for w in self.iv_grid.winfo_children():
@@ -432,6 +479,7 @@ class App(tk.Tk):
         self.iv_canvas.yview_moveto(0)                     # header and problem row in view
 
     def step_issue(self, step: int):
+        """Move to the previous or next finding, so HQ can work through a list with the keyboard."""
         items = self.ex_tree.get_children()
         if not items:
             return
@@ -443,6 +491,9 @@ class App(tk.Tk):
         self.ex_tree.see(items[i])
 
     def open_issue_in_excel(self):
+        """Open the outlet's own file at the problem cell, for when HQ wants to see the whole sheet. Nothing in the
+        file is changed.
+        """
         if not self.iv_current:
             return
         e, iv = self.iv_current
@@ -474,6 +525,10 @@ class App(tk.Tk):
         self._set_busy(True, "Recording the decision, validating again and rebuilding the outputs...")
 
         def work():
+            """Background step: record HQ's decision, then validate again and rebuild every output
+            (gui_logic.record_decision). If a file is open in Office, the decision is refused and nothing is
+            changed.
+            """
             try:
                 v2, path, wb = gui_logic.record_decision(
                     v, out_dir, e, decision, lambda d, n, msg: self.q.put(("progress", d, n, msg)))
@@ -487,6 +542,10 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def _build_followup(self):
+        """Follow-up tab: who to chase today, most overdue first, with deadline, resend date and repeat branches,
+        and the Email branches button. This puts the second half of HQ's week, chasing branches, in the same
+        place as checking.
+        """
         f = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(f, text="Follow-up")
         bar = ttk.Frame(f)
@@ -511,6 +570,9 @@ class App(tk.Tk):
         self.followup = None
 
     def fill_followup(self, fu):
+        """Show the tracker's position after a run. If the tracker file couldn't be updated (for example, open in
+        Excel), the tab says so rather than showing old data as current.
+        """
         self.followup = fu
         tree = self.fu_tree
         tree.delete(*tree.get_children())
@@ -537,6 +599,9 @@ class App(tk.Tk):
         self.targets_btn.configure(state="normal")
 
     def draft_emails(self):
+        """Email branches: first make sure the outputs match the latest inputs, rebuilding if not, so no email
+        carries an out-of-date note. Then work out who would be emailed and show HQ before anything is sent.
+        """
         if self.busy or not self.validator:
             return
         v, out_dir = self.validator, Path(self.out_dir.get())
@@ -548,6 +613,9 @@ class App(tk.Tk):
         self._set_busy(True, "Preparing emails...")
 
         def prepare():
+            """Background step: work out the emails and which clean ones could go automatically. Nothing is written
+            or sent here; HQ confirms first.
+            """
             try:
                 drafts, sendable = gui_logic.email_plan(v, out_dir)
                 self.q.put(("confirm_email", drafts, sendable))
@@ -558,11 +626,17 @@ class App(tk.Tk):
         threading.Thread(target=prepare, daemon=True).start()
 
     def _deliver_emails(self, send: bool):
-        """Second step, after HQ has seen what would be sent: send the clean ones (if agreed), draft the rest."""
+        """Second step, after HQ has seen what would be sent: send the clean ones (if agreed), draft the rest.
+
+        Why two steps: HQ sees the full list first, and an email is only sent after HQ says yes.
+        """
         v, out_dir = self.validator, Path(self.out_dir.get())
         self._set_busy(True, "Sending and drafting emails..." if send else "Making email drafts...")
 
         def work():
+            """Background step: send or draft the emails as HQ agreed, then update the tracker, so resend dates run
+            from when each branch was actually emailed.
+            """
             try:
                 mode, drafts, folder = gui_logic.email_drafts(v, out_dir, send=send)
                 fu = gui_logic.follow_up(v, Path(self.folder.get()), out_dir)   # resend dates now run from the emails
@@ -574,6 +648,9 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def _build_patterns(self):
+        """Unusual patterns tab: figures that pass every rule but stand out statistically, each with the question
+        to ask. Kept apart from the exceptions because these are prompts, not errors.
+        """
         f = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(f, text="Unusual patterns")
         self.pat_label = ttk.Label(f, text="Validate a week to see figures that stand out.", foreground="#444",
@@ -583,6 +660,9 @@ class App(tk.Tk):
         self.pat_tree = self._tree(f, cols, [70, 230, 300, 170, 50, 520])
 
     def fill_patterns(self, v):
+        """List this run's unusual figures, explaining the threshold used and that they are questions to ask, not
+        errors, so nobody treats a statistical flag as a finding against the branch.
+        """
         tree = self.pat_tree
         tree.delete(*tree.get_children())
         findings = getattr(v, "findings", None) or []
@@ -600,6 +680,9 @@ class App(tk.Tk):
                                            x.z, x.question])
 
     def _build_settings(self):
+        """Settings tab: thresholds on one page, deadline and emails on another. HQ can change how strict the rules
+        are without editing config.yaml by hand. Each field shows which rule it affects.
+        """
         outer = ttk.Frame(self.tabs, padding=(8, 8))
         self.tabs.add(outer, text="Settings")
         inner = ttk.Notebook(outer)
@@ -635,6 +718,9 @@ class App(tk.Tk):
         self.load_thresholds()
 
     def _build_submission(self, g):
+        """The deadline and email settings form: day and time due, days allowed to resend, and the switches for
+        emailing clean branches. Generated from gui_logic.SUBMISSION, so the form and the checks can't disagree.
+        """
         self.sub_title = tk.StringVar()
         ttk.Label(g, textvariable=self.sub_title, font=("Segoe UI", 10, "bold")
                   ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
@@ -666,6 +752,9 @@ class App(tk.Tk):
                   foreground="#666", wraplength=900, justify="left").grid(row=row + 1, column=0, columnspan=3, sticky="w")
 
     def load_submission(self):
+        """Fill the deadline and email form from the active settings file, naming the file so HQ knows which one is
+        being edited.
+        """
         self.sub_title.set(f"Deadline and emails for {self.rules_file()}")
         try:
             vals = gui_logic.read_submission(Path(self.folder.get()))
@@ -675,6 +764,9 @@ class App(tk.Tk):
             var.set(bool(vals.get(k)) if isinstance(var, tk.BooleanVar) else str(vals.get(k, "")))
 
     def save_submission(self):
+        """Check the deadline and email settings and save them, keeping the old file as a backup. Nothing is saved
+        while any value is invalid. Saving re-runs the week, because the deadline decides who is late.
+        """
         raw = {k: (str(v.get())) for k, v in self.sub_vars.items()}
         vals, problems = gui_logic.check_submission(raw)
         if problems:
@@ -688,6 +780,9 @@ class App(tk.Tk):
         self._rerun_after_settings("Deadline and email settings")
 
     def _build_log(self):
+        """Log tab: everything the app does, as it happens, with warnings and errors coloured. HQ can see why
+        something happened without opening the log file.
+        """
         f = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(f, text="Log")
         self.log_text = tk.Text(f, height=10, wrap="none", font=("Consolas", 9), state="disabled")
@@ -699,8 +794,11 @@ class App(tk.Tk):
         self.log_text.tag_configure("warning", foreground="#a15c00")
         self._append_log(f"Logging to {self.log_file}", logging.INFO)
 
-    # ---------- inputs ----------
+    # ---------- inputs: choose the folder and week, and check every input before a run ----------
     def choose_folder(self):
+        """Pick the week's data folder. Reports go to a 'reports' folder inside it by default, so a week's inputs
+        and outputs stay together.
+        """
         d = filedialog.askdirectory(title="Folder with this week's outlet files", initialdir=self.folder.get())
         if d:
             self.folder.set(d)
@@ -708,6 +806,7 @@ class App(tk.Tk):
             self.refresh_inputs(pick_week=True)
 
     def choose_out_dir(self):
+        """Pick a different folder for the reports, for example a shared drive."""
         d = filedialog.askdirectory(title="Where to save reports", initialdir=self.out_dir.get())
         if d:
             self.out_dir.set(d)
@@ -737,9 +836,15 @@ class App(tk.Tk):
         return checks
 
     def rules_file(self) -> Path:
+        """The settings file in force for the chosen folder: the folder's own config.yaml if it has one, otherwise
+        the app's. Each chain can keep its own rules beside its data.
+        """
         return validate.config_path(Path(self.folder.get()))
 
     def open_example(self, sub: str):
+        """Switch to one of the ready-made examples shipped with the app, so anyone can try every feature without
+        real data.
+        """
         folder = validate.HERE / "examples" / sub
         if not folder.is_dir():
             messagebox.showwarning("Example not found", f"{folder} isn't there. Download the full release again.")
@@ -750,6 +855,9 @@ class App(tk.Tk):
         self.status.set(f"Example loaded: {folder.name}. Press Validate.")
 
     def make_template(self):
+        """Make the blank workbook branches fill in, from the active settings, saved where HQ chooses. The template
+        and the rules come from the same settings file, so they always match.
+        """
         folder = Path(self.folder.get())
         try:
             cfg = validate.load_config(folder)
@@ -774,13 +882,20 @@ class App(tk.Tk):
         self._open(out)
 
     def make_targets(self):
-        """targets.xlsx in the data folder: the app's suggestions in grey, HQ's own targets kept."""
+        """targets.xlsx in the data folder: the app's suggestions in grey, HQ's own targets kept.
+
+        Why in the data folder: targets belong to the chain's data, not to the app, so they travel with the
+        folder.
+        """
         if self.busy or not self.validator:
             return
         v = self.validator
         self._set_busy(True, "Working out suggested targets from the last 8 weeks...")
 
         def work():
+            """Background step: write or refresh targets.xlsx with the app's suggestions in grey. HQ's own targets
+            are kept, and the notes are rebuilt once HQ saves the file.
+            """
             try:
                 import insights
                 path = insights.make_targets_sheet(v)
@@ -793,8 +908,11 @@ class App(tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
-    # ---------- validation ----------
+    # ---------- validation: background runs, the message queue and showing the results ----------
     def run_validation(self):
+        """Validate: check the required inputs first, so a missing file gives a clear message rather than a crash,
+        then run the full check and build every output in the background.
+        """
         if self.busy:
             return
         checks = self.refresh_inputs()
@@ -816,6 +934,10 @@ class App(tk.Tk):
         """Validate and rebuild every output in one step (gui_logic.full_run), on the worker thread.
         `then`: what to do once the results are on screen ("email", or an output kind to open)."""
         def work():
+            """Background step: validate and build every output in one go (gui_logic.full_run). Afterwards the app
+            may continue with an action that asked for fresh outputs, such as emailing or opening a file. If an
+            output is open in Office, nothing is changed and HQ is told which file to close.
+            """
             try:
                 v, path, fu = gui_logic.full_run(
                     folder, week, out_dir, lambda d, n, msg: self.q.put(("progress", d, n, msg)))
@@ -829,6 +951,9 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def _set_busy(self, busy: bool, msg: str = ""):
+        """Lock or unlock the controls while work runs in the background. Validate, the output buttons and
+        Accept/Reject are disabled, so nothing can be started twice or acted on half-built results.
+        """
         self.busy = busy
         self.run_btn.configure(state="disabled" if busy else "normal")
         for b in getattr(self, "out_btns", {}).values():
@@ -846,7 +971,11 @@ class App(tk.Tk):
             self.progress.configure(value=0, maximum=1)
 
     def _poll(self):
-        """Read the worker's messages. Only this method changes widgets after a run starts."""
+        """Read the worker's messages. Only this method changes widgets after a run starts.
+
+        Why one place: every widget change after a run starts happens here, so the window is never updated from
+        two threads at once.
+        """
         try:
             while True:
                 msg = self.q.get_nowait()
@@ -954,6 +1083,10 @@ class App(tk.Tk):
         self.after(100, self._poll)
 
     def _show_results(self, v, path, keep_filters: bool = False):
+        """Show a finished run in every tab: tiles, statuses, exceptions, patterns and follow-up, plus a status
+        line with the run ID and how many HQ decisions were applied. The run ID on screen matches the one in the
+        workbook and the logs.
+        """
         self.validator, self.report = v, path
         self._set_busy(False)
         decided = sum(bool(e.resolution) for e in v.exceptions)
@@ -998,6 +1131,9 @@ class App(tk.Tk):
                         f"{st['Blocking']} blocking. Report: {path.name}")
 
     def fill_status(self):
+        """Fill the Outlet status table from the validator's status table, the same rows as the exceptions report,
+        with Outlet and Status first because those are what HQ scans for.
+        """
         if not self.validator:
             return
         head, rows = self.validator.status_table()
@@ -1020,7 +1156,10 @@ class App(tk.Tk):
                 tree.insert("", "end", values=["" if x is None else x for x in ordered], tags=(r[2],))
 
     def show_outlet_exceptions(self, _event=None):
-        """Outlet status -> Exceptions tab, filtered to that outlet, with its first issue open in the viewer."""
+        """Outlet status -> Exceptions tab, filtered to that outlet, with its first issue open in the viewer.
+
+        Why: the question HQ asks is about an outlet, and this answers it in one click.
+        """
         sel = self.status_tree.selection()
         if not sel:
             return
@@ -1038,6 +1177,9 @@ class App(tk.Tk):
             self.status.set(f"{outlet}: nothing to fix this week.")
 
     def select_issue(self, key):
+        """Re-select a finding after the list is refilled (for example, after a decision), so HQ stays on the row
+        they were working on.
+        """
         for iid, e in self._ex_items.items():
             if (e.file, e.sheet, e.row, e.error) == key and self.ex_tree.exists(iid):
                 self.ex_tree.selection_set(iid)
@@ -1047,10 +1189,14 @@ class App(tk.Tk):
         self.show_issue()
 
     def clear_filters(self):
+        """Reset every filter on the Exceptions tab and show all findings."""
         self.ex_sev.set("All"); self.ex_err.set("All"); self.ex_outlet.set("All"); self.ex_text.set("")
         self.fill_exceptions()
 
     def fill_exceptions(self):
+        """Fill the Exceptions list with the findings that match the filters, each with its severity, rule,
+        escalation and detail, and keep the selection where possible.
+        """
         if not self.validator:
             return
         cfg = self.validator.cfg
@@ -1082,7 +1228,11 @@ class App(tk.Tk):
 
     @staticmethod
     def _sort(tree, col, reverse):
+        """Sort a table by a column: numbers numerically and text alphabetically, toggling the direction on each
+        click.
+        """
         def key(v):
+            """Sort key that puts numbers before text and compares numbers as numbers, so '10' sorts after '9'."""
             try:
                 return (0, float(v))
             except (TypeError, ValueError):
@@ -1093,8 +1243,11 @@ class App(tk.Tk):
             tree.move(k, "", i)
         tree.heading(col, command=lambda: App._sort(tree, col, not reverse))
 
-    # ---------- outputs ----------
+    # ---------- outputs: open them, rebuilding first if anything changed ----------
     def _output_path(self, kind: str) -> Path:
+        """Where each output for the current week lives (workbook, deck, notes folder), the same paths the full run
+        writes to.
+        """
         import deck
         out, week = Path(self.out_dir.get()), self.validator.week_end
         return {"workbook": outputs.consolidated_path(out, week), "deck": deck.deck_path(out, week),
@@ -1115,6 +1268,9 @@ class App(tk.Tk):
         self._open(self._output_path(kind))
 
     def _mark_fresh(self):
+        """Show the green 'Outputs up to date' line with the run ID and time, so HQ can see the outputs match the
+        current results.
+        """
         v = self.validator
         if v is None:
             return
@@ -1140,8 +1296,11 @@ class App(tk.Tk):
             pass
         self.after(3000, self._watch_inputs)
 
-    # ---------- settings ----------
+    # ---------- settings: edit thresholds and deadlines safely, then re-run ----------
     def load_thresholds(self):
+        """Fill the thresholds form from the active settings. Thresholds this setup doesn't use (no stock take, so
+        no food cost band) are greyed out rather than hidden, so the form looks the same for every chain.
+        """
         path = self.rules_file()
         self.rules_var.set(f"Thresholds for {path}  (the previous version is kept as config.yaml.bak)")
         try:
@@ -1153,6 +1312,9 @@ class App(tk.Tk):
             self.th_entries[k].configure(state="normal" if k in vals else "disabled")
 
     def save_thresholds(self):
+        """Check and save the thresholds (old file kept as .bak, change logged), then re-run the week, because a
+        new threshold changes which findings are raised.
+        """
         used = {k: v.get() for k, v in self.th_vars.items() if str(self.th_entries[k].cget("state")) != "disabled"}
         vals, problems = gui_logic.check_thresholds(used)
         if problems:
@@ -1166,7 +1328,10 @@ class App(tk.Tk):
         self._rerun_after_settings("Thresholds")
 
     def _rerun_after_settings(self, what: str):
-        """New settings change the results, so validate again (and rebuild everything) straight away."""
+        """New settings change the results, so validate again (and rebuild everything) straight away.
+
+        Why straight away: the results on screen must always match the settings in force.
+        """
         if self.validator is not None and not self.busy:
             self._set_busy(True, f"{what} saved to {self.rules_file().name}. Validating again with them and "
                                  "rebuilding the outputs...")
@@ -1174,15 +1339,22 @@ class App(tk.Tk):
         else:
             self.status.set(f"{what} saved to {self.rules_file().name}. They apply from the next Validate.")
 
-    # ---------- sample data ----------
+    # ---------- sample data: generate a test week from the app ----------
     def open_generator(self):
+        """Open the sample-data dialog, unless a run is in progress."""
         if not self.busy:
             GeneratorDialog(self)
 
     def generate(self, mode, out, weeks, fault_rate, seed, week_end, setup=None):
+        """Generate sample data in the background, without an answer key (the key is for scoring, not for trying
+        the app), then open the new folder ready to validate.
+        """
         self._set_busy(True, f"Generating {mode} sample data in {out}...")
 
         def work():
+            """Background step: run the generator, capture its one-line summary for the status bar, and open the
+            generated folder.
+            """
             try:
                 import contextlib
                 import io
@@ -1198,7 +1370,7 @@ class App(tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
-    # ---------- helpers ----------
+    # ---------- helpers: opening files, the Log tab, closing the app ----------
     def show_about(self):
         """Version, this build's SHA-256 and how to check a download. Reporting its own hash is traceability
         (which build made a report), not proof of authenticity: that check is done outside the app."""
@@ -1230,6 +1402,9 @@ class App(tk.Tk):
         b.pack(fill="x", pady=(12, 0))
 
         def copy():
+            """Copy the build's SHA-256 to the clipboard, so HQ can compare it with the release page without
+            retyping it.
+            """
             self.clipboard_clear()
             self.clipboard_append(h)
             self.status.set("Build SHA-256 copied.")
@@ -1237,10 +1412,14 @@ class App(tk.Tk):
         ttk.Button(b, text="Close", command=win.destroy).pack(side="right")
 
     def open_report(self):
+        """Open this week's exceptions report."""
         if self.report and self.report.exists():
             self._open(self.report)
 
     def _open(self, path: Path):
+        """Open a file or folder with its usual program, with a clear message if it doesn't exist yet or can't be
+        opened.
+        """
         if not path.exists():
             messagebox.showwarning("Not found", f"{path} doesn't exist yet.")
             return
@@ -1250,6 +1429,7 @@ class App(tk.Tk):
             messagebox.showerror("Couldn't open", f"{path}\n{e}")
 
     def _append_log(self, text, level):
+        """Add a line to the Log tab, coloured by level, scrolled to the end, and read-only to the user."""
         self.log_text.configure(state="normal")
         tag = "error" if level >= logging.ERROR else ("warning" if level >= logging.WARNING else "")
         self.log_text.insert("end", text + "\n", tag)
@@ -1257,6 +1437,9 @@ class App(tk.Tk):
         self.log_text.configure(state="disabled")
 
     def on_close(self):
+        """Close the window, asking first if a run is still going, so a half-built set of outputs isn't left behind
+        by accident.
+        """
         if self.busy and not messagebox.askyesno("Still running", "A run is still going. Quit anyway?"):
             return
         logging.getLogger("kopi").removeHandler(self.log_handler)
@@ -1264,6 +1447,7 @@ class App(tk.Tk):
 
 
 def _file_path(v, e) -> Path | None:
+    """The path of the outlet file a finding is about, if it still exists."""
     f = next((f for f in v.files if f.path.name == e.file), None)
     return f.path if f and f.path.exists() else None
 
@@ -1273,6 +1457,9 @@ class GeneratorDialog(tk.Toplevel):
     (The 5-file timing-test kit and its answer key are facilitator tools: command line only.)"""
 
     def __init__(self, app: App):
+        """The sample-data form: setup (café or mini-mart), output folder, number of weeks, fault rate, seed and
+        week-ending date (defaulting to last Sunday). Defaults give a realistic test set with one click.
+        """
         super().__init__(app)
         self.app = app
         self.title("Generate sample data")
@@ -1312,11 +1499,16 @@ class GeneratorDialog(tk.Toplevel):
         self.grab_set()
 
     def _browse(self):
+        """Choose where to save the generated data."""
         d = filedialog.askdirectory(parent=self, title="Save sample data to")
         if d:
             self.out.set(d)
 
     def _go(self):
+        """Check the form (1 to 12 weeks, a fault share from 0 to 0.5, a whole-number seed, a Sunday) and start
+        generating. Mistakes are listed together, so the user fixes them in one go. Writing into a folder that
+        already has files needs a yes first, because files with the same names would be overwritten.
+        """
         problems = []
         try:
             weeks = int(self.weeks.get())
@@ -1379,6 +1571,9 @@ def selftest() -> int:
 
 
 def main():
+    """Start the app, on a folder if one is given on the command line. '--selftest' validates both examples and
+    builds every output without a window. CI runs it on the packaged .exe, so a broken build can't be released.
+    """
     if "--selftest" in sys.argv:
         raise SystemExit(selftest())
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else None

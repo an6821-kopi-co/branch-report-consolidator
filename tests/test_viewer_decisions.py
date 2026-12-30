@@ -19,6 +19,7 @@ WEEK = dt.date(2026, 11, 22)
 
 @pytest.fixture(scope="module")
 def run(tmp_path_factory):
+    """A generated, validated week shared by the module."""
     d = tmp_path_factory.mktemp("viewer")
     generate_data.run("full", d, 2, 0.3, 6821, WEEK)
     out = d / "reports"
@@ -27,11 +28,13 @@ def run(tmp_path_factory):
 
 
 def held_rows(v):
+    """Held findings on a row that HQ can decide in the app."""
     return [e for e in v.exceptions if e.severity == "Held for review" and e.row is not None
             and gui_logic.issue_view(v, e).decidable]
 
 
 def test_viewer_shows_the_rows_around_the_mistake_and_marks_the_cell(run):
+    """For each row-level finding, the viewer shows the surrounding rows from the file and marks the right cells."""
     _, _, v = run
     row_level = [e for e in v.exceptions if e.row is not None and e.error in gui_logic.PROBLEM_COLUMNS]
     assert row_level, "sample data should have row-level issues"
@@ -46,6 +49,8 @@ def test_viewer_shows_the_rows_around_the_mistake_and_marks_the_cell(run):
 
 
 def test_viewer_reads_the_outlets_own_file_unchanged(run):
+    """The viewer shows exactly what is in the outlet's file, and the file is unchanged afterwards (same SHA-256).
+    """
     _, _, v = run
     e = held_rows(v)[0]
     f = next(f for f in v.files if f.path.name == e.file)
@@ -59,6 +64,7 @@ def test_viewer_reads_the_outlets_own_file_unchanged(run):
 
 
 def test_file_level_and_blocking_issues_take_no_row_decision(run):
+    """File-level and blocking findings can't be accepted or rejected, and the viewer says why."""
     _, _, v = run
     for e in v.exceptions:
         iv = gui_logic.issue_view(v, e)
@@ -67,7 +73,9 @@ def test_file_level_and_blocking_issues_take_no_row_decision(run):
 
 
 def test_unreadable_value_marks_the_named_column():
+    """For #25, the columns named in the detail are the ones marked."""
     class E:
+        """A minimal stand-in for a #25 finding."""
         error, detail = 25, "E01: Date 'tomorrow' is not a date; Absence code 'XX' is not in the allowed list"
     head = ["Date", "Employee ID", "Role", "Rostered hours", "Actual hours", "Overtime hours", "Absence code"]
     assert gui_logic.problem_columns(E, head) == [0, 6]
@@ -76,6 +84,7 @@ def test_unreadable_value_marks_the_named_column():
 
 
 def test_accept_in_the_app_is_saved_logged_and_reversible(run, tmp_path):
+    """An Accept in the app is saved to the workbook, logged with who and when, and can be cleared again."""
     d, out, v = run
     e = held_rows(v)[0]
     key = (e.file, e.sheet, e.row, e.error)
@@ -104,6 +113,7 @@ def test_accept_in_the_app_is_saved_logged_and_reversible(run, tmp_path):
 
 
 def test_reject_leaves_the_row_out(run):
+    """A Reject keeps the row out of the totals and can be cleared."""
     _, out, v = run
     e = held_rows(v)[-1]
     v2, _, _ = gui_logic.record_decision(v, out, e, "Reject")
@@ -113,6 +123,7 @@ def test_reject_leaves_the_row_out(run):
 
 
 def test_refuses_while_the_workbook_is_open_in_excel(run):
+    """With the workbook open in Excel, a decision is refused and nothing is recorded."""
     _, out, v = run
     e = held_rows(v)[0]
     book = outputs.consolidated_path(out, v.week_end)
@@ -129,6 +140,7 @@ def test_refuses_while_the_workbook_is_open_in_excel(run):
 
 
 def test_only_held_rows_can_be_decided(run):
+    """Only held rows can be decided; trying to accept a blocking finding is an error."""
     _, out, v = run
     other = next(e for e in v.exceptions if e.severity == "Blocking")
     with pytest.raises(ValueError):
@@ -136,6 +148,7 @@ def test_only_held_rows_can_be_decided(run):
 
 
 def test_build_fingerprint_is_recorded(run, tmp_path, monkeypatch):
+    """The build's SHA-256 (or 'not a packaged build' from source) is recorded in the workbook's Run details."""
     _, out, v = run
     assert "not a packaged build" in validate.build_hash()          # from source
     book = outputs.build_workbook(v, tmp_path / "c.xlsx")
@@ -150,6 +163,7 @@ def test_build_fingerprint_is_recorded(run, tmp_path, monkeypatch):
 
 
 def test_release_checksums(tmp_path, monkeypatch):
+    """The release packaging writes SHA256SUMS.txt with correct hashes of the zip and the .exe."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
     import build_app
     monkeypatch.setattr(build_app, "DIST", tmp_path)

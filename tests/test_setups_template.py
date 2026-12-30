@@ -26,6 +26,7 @@ WEEK = dt.date(2026, 11, 22)
 
 @pytest.fixture(scope="module")
 def minimart(tmp_path_factory):
+    """Generated mini-mart data shared by the module."""
     d = tmp_path_factory.mktemp("minimart")
     generate_data.run("full", d, 2, 0.5, 11, WEEK, setup="minimart")
     return d
@@ -33,12 +34,16 @@ def minimart(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def cafe(tmp_path_factory):
+    """Generated café data shared by the module."""
     d = tmp_path_factory.mktemp("cafe")
     generate_data.run("full", d, 2, 0.3, 6821, WEEK)
     return d
 
 
 def test_setup_is_listed_and_carries_its_rules(minimart):
+    """The mini-mart setup is listed and its data folder carries its own settings, while the main café settings are
+    untouched.
+    """
     assert "minimart" in generate_data.setups()
     assert (minimart / "config.yaml").exists()
     assert validate.load_config(minimart)["company"] == "GreenBasket Mini-Mart"
@@ -50,11 +55,15 @@ def test_setup_is_listed_and_carries_its_rules(minimart):
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_minimart_every_planted_error_caught_nothing_else(tmp_path, seed):
+    """On the second chain, every planted error is caught and nothing else is flagged, which shows the rules aren't
+    tied to one company.
+    """
     generate_data.run("full", tmp_path, 3, 0.5, seed, WEEK, setup="minimart")
     assert evaluate.evaluate(tmp_path, None)
 
 
 def test_minimart_has_no_stock_take_and_outputs_build(minimart, tmp_path):
+    """A chain without a stock take runs only the rules it can, and every output still builds."""
     v = validate.Validator(minimart, WEEK).run()
     assert not v.tier2
     assert {e.error for e in v.exceptions} <= set(range(1, 16)) | {22, 25, 26}
@@ -65,6 +74,7 @@ def test_minimart_has_no_stock_take_and_outputs_build(minimart, tmp_path):
 
 
 def test_thresholds_save_to_the_setup_file(minimart, tmp_path):
+    """Thresholds edited for the mini-mart are saved to its own settings file, not the café's."""
     d = tmp_path / "mm"
     shutil.copytree(minimart, d)
     vals = gui_logic.read_thresholds(d)
@@ -98,6 +108,9 @@ def _fill(template_path: Path, original: Path, cfg: dict, out: Path) -> None:
 
 @pytest.mark.parametrize("which", ["cafe", "minimart"])
 def test_filled_template_validates_like_the_original(which, request, tmp_path):
+    """A blank template filled with a real file's data validates the same as the original, so the template matches
+    the rules exactly.
+    """
     src = request.getfixturevalue(which)
     d = tmp_path / which
     shutil.copytree(src, d)
@@ -123,6 +136,7 @@ def test_filled_template_validates_like_the_original(which, request, tmp_path):
 
 
 def test_blank_template_for_cafe_lists_every_stock_item(cafe, tmp_path):
+    """The café template's stock-take sheet lists every item in the master, with dropdowns."""
     p = template.build_template(cafe, tmp_path / "t.xlsx")
     cfg = validate.load_config(cafe)
     ws = load_workbook(p)[cfg["sheets"]["stock_take"]]
@@ -132,5 +146,6 @@ def test_blank_template_for_cafe_lists_every_stock_item(cafe, tmp_path):
 
 
 def test_template_without_masters_still_builds(tmp_path):
+    """A template can be made before any master exists."""
     p = template.build_template(None, tmp_path / "t.xlsx")
     assert "Item list" not in load_workbook(p).sheetnames

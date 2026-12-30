@@ -18,6 +18,11 @@ WEEK = dt.date(2026, 11, 22)
 
 
 def test_window_runs_a_validation(tmp_path, monkeypatch):
+    """Drive the real window end to end: validate a generated week, check every tab is filled, open outputs without
+    rebuilding, decide a held row from the Excel side and from the app, and check that every output is marked
+    fresh or stale at the right moments. This is the only test that exercises the GUI wiring itself, so it runs
+    only where a screen is available.
+    """
     import tkinter.messagebox as mb
     errors = []
     monkeypatch.setattr(mb, "showerror", lambda *a, **k: errors.append(a))
@@ -27,6 +32,8 @@ def test_window_runs_a_validation(tmp_path, monkeypatch):
     a = app.App(tmp_path)
     try:
         def pump(sec):
+            """Let the window process events for `sec` seconds, as it would while a person waits, so background
+            runs can finish and widgets update."""
             end = time.time() + sec
             while time.time() < end:
                 a.update()

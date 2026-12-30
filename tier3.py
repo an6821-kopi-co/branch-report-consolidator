@@ -46,7 +46,11 @@ REPORTED_TO = ["Outlet manager", "Area manager", "HQ operations"]
 
 
 def simulate_incidents(rng3: random.Random, ow: dict, cfg: dict) -> list[dict]:
-    """0-3 everyday incidents a week, mostly minor. Severity 3 always comes with an action in clean data."""
+    """0-3 everyday incidents a week, mostly minor. Severity 3 always comes with an action in clean data.
+
+    Why: clean data must contain normal incidents, so the validator is tested on telling routine ones (no
+    escalation) from those that must be escalated.
+    """
     days = [ow["week_end"] - dt.timedelta(days=6 - i) for i in range(7)]
     types = list(EVERYDAY)
     weights = [EVERYDAY[t][0] for t in types]
@@ -60,6 +64,10 @@ def simulate_incidents(rng3: random.Random, ow: dict, cfg: dict) -> list[dict]:
 
 
 def _row(rng3, days, kind, sev, desc, action):
+    """One incident-log row with realistic times (07:00 to 20:45 in quarter hours) and a reporting line that
+    follows severity: severity 3 always goes to the area manager. The '_faults' list travels with the row so
+    the answer key can record what was planted in it.
+    """
     return {"Date": rng3.choice(days), "Time": f"{rng3.randint(7, 20):02d}:{rng3.choice(['00', '15', '30', '45'])}",
             "Type": kind, "Severity": sev, "Description": desc, "Action taken": action,
             "Reported to": rng3.choice(REPORTED_TO) if sev < 3 else "Area manager",
@@ -67,6 +75,10 @@ def _row(rng3, days, kind, sev, desc, action):
 
 
 def plant(rng3: random.Random, ow: dict, plan3: list[int]) -> None:
+    """Plant the incident faults chosen for this outlet and week: #20, a severity-3 incident with no action, and
+    #21, a food-safety incident. Rows are re-sorted by date and time afterwards, so a planted row sits where a
+    real one would and the validator cannot spot it by position.
+    """
     days = [ow["week_end"] - dt.timedelta(days=6 - i) for i in range(7)]
     rows = ow["incidents"]
     if 20 in plan3:                       # a serious incident nobody acted on
@@ -84,6 +96,9 @@ def plant(rng3: random.Random, ow: dict, plan3: list[int]) -> None:
 
 
 def incident_kpis(ow: dict) -> dict:
+    """Incident figures for the answer key: number logged, number still open and number that should be escalated.
+    evaluate.py compares these with what the app reports.
+    """
     rows = ow.get("incidents") or []
     return {"incidents": len(rows), "open": sum(r["Closed (Y/N)"] == "N" for r in rows),
             "escalations": sum(1 for r in rows for e, _ in r["_faults"] if e in TIER3_FAULTS)}

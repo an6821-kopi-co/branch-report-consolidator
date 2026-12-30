@@ -57,6 +57,11 @@ DEFAULTS = {"enabled": True, "z_threshold": 3.5, "min_branches": 8, "history_wee
 
 @dataclass
 class Finding:
+    """One unusual figure for one branch, with what it was compared against and the question HQ should ask. A
+    finding is a prompt for a conversation, never an error: it does not change the branch's status or totals,
+    because a statistical outlier can be genuine (a promotion, a road closure). Keeping the typical value and
+    the lens (peers or own history) on the record lets HQ see why it was raised.
+    """
     outlet: str
     name: str
     metric: str
@@ -69,6 +74,10 @@ class Finding:
     question: str
 
     def describe(self) -> str:
+        """One line for the deck and the app, e.g. 'Wastage, % of sales 6.20% vs other branches' median 2.10%'.
+        Money is shown in whole dollars and rates to two decimals: enough to judge the size of the gap without
+        false precision.
+        """
         unit = METRICS[self.metric][1]
         fmt = (lambda x: f"S${x:,.0f}") if unit == "S$" else (lambda x: f"{x:.2f}%")
         where = "other branches' median" if self.lens == "peers" else "its own usual"
@@ -76,6 +85,10 @@ class Finding:
 
 
 def settings(cfg: dict) -> dict:
+    """The anomaly settings: the defaults, overridden by the anomaly section of config.yaml. HQ can tune the
+    threshold or turn the check off without touching code, and a missing or partial section still works
+    because every key has a default.
+    """
     return {**DEFAULTS, **(cfg.get("anomaly") or {})}
 
 
@@ -92,11 +105,18 @@ def modified_z(values: list[float], floor: float = 0.0) -> list[float | None]:
 
 
 def usable(k: dict) -> bool:
-    """A branch's figures take part only if its file counted and nothing is waiting for HQ."""
+    """A branch's figures take part only if its file counted and nothing is waiting for HQ.
+
+    Why: a branch with entries on hold would be compared on incomplete figures, and could look unusual only
+    because of the hold.
+    """
     return bool(k.get("live")) and not k.get("open_holds")
 
 
 def _rules_fired(v, code: str) -> set[int]:
+    """Rule numbers already raised for this branch this week. Used to avoid reporting the same problem twice: if
+    rule #11 already flags the branch's wastage, a statistical finding on wastage would only add noise.
+    """
     return {e.error for e in v.exceptions if e.outlet == code}
 
 
@@ -108,7 +128,15 @@ def earlier_kpis(folder: Path, week: dt.date, weeks: int) -> list[list[dict]]:
 
 
 def detect(v, folder: Path | None = None, history: list[list[dict]] | None = None) -> list[Finding]:
-    """Findings for this week. `history` (earlier weeks' outlet KPIs) is read from the folder if not given."""
+    """Findings for this week. `history` (earlier weeks' outlet KPIs) is read from the folder if not given.
+
+    Why two lenses: peers (this week's branches) catch a branch out of line with the chain, and the branch's own
+    history catches a change in the branch itself. The modified z-score uses the median and MAD, so the outliers
+    being looked for can't distort the yardstick, and a minimum spread stops trivial differences scoring as
+    extreme when branches move almost in step. A lens is skipped with fewer than min_branches branches, and the
+    history lens needs at least two clean earlier weeks per branch, because small samples give unreliable
+    scores.
+    """
     st = settings(v.cfg)
     if not st["enabled"]:
         return []
@@ -120,6 +148,10 @@ def detect(v, folder: Path | None = None, history: list[list[dict]] | None = Non
     findings: dict[tuple, Finding] = {}
 
     def add(k, metric, value, typical, lens, z):
+        """Record one candidate finding, unless the metric has no question for that direction (some directions
+        are good news), or a business rule already covers it. Only the strongest finding per branch and metric
+        is kept, so a branch unusual against both its peers and its own history appears once.
+        """
         label, _, rule, q_high, q_low = METRICS[metric]
         direction = "high" if z > 0 else "low"
         question = q_high if direction == "high" else q_low

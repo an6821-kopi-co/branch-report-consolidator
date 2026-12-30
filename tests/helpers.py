@@ -19,6 +19,9 @@ ITEMS = [("IT001", "Test beans", "Beverage", "kg", 2.5), ("IT002", "Test milk", 
 
 
 def _sheet(wb, title, headers, rows):
+    """Add a sheet with a header row and the given rows, in header order, so a test writes exactly the columns the
+    real template has.
+    """
     ws = wb.create_sheet(title)
     ws.append(headers)
     for r in rows:
@@ -117,5 +120,8 @@ TIER2_RECIPES = [{"Menu code": "M01", "Menu item": "Test drink", "Item code": "I
 
 
 def tier2_mix(outlet: str, qty_per_day: int = 0):
+    """One week of POS product-mix rows for a single test drink, or none if qty is 0. The stock tests can then set
+    exactly how much the recipes should have used.
+    """
     return [{"Outlet code": outlet, "Date": d, "Menu code": "M01", "Menu item": "Test drink",
              "Quantity sold": qty_per_day, "Revenue (S$)": qty_per_day * 5.0} for d in DAYS] if qty_per_day else []

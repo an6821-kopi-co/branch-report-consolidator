@@ -26,6 +26,9 @@ CODE_JUNK = ["XX999", None, 12345]
 
 
 def targets(cfg):
+    """The (sheet, column, junk values) to try: numbers, dates, codes and free text across every sheet, including
+    values Excel can hold but a person shouldn't type there (TRUE, -1, 99, '', 'abc').
+    """
     w, m, s, i = (cfg["sheets"][k] for k in ("wastage", "manpower", "stock_take", "incidents"))
     return [(w, "Quantity", NUMBER_JUNK), (w, "Date", DATE_JUNK), (w, "Item code", CODE_JUNK),
             (m, "Actual hours", [v for v in NUMBER_JUNK if v != ""]),   # blank hours = #13, also a flag
@@ -38,6 +41,9 @@ def targets(cfg):
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_junk_is_always_flagged_never_crashes(tmp_path, seed):
+    """Put random junk into random cells of real files: every damaged cell must be flagged on its own row, and the
+    run must never crash. This is the safety net tested against input nobody planned for.
+    """
     generate_data.run("full", tmp_path, 1, 0.0, seed, WEEK)          # clean files, Tier 2 on
     cfg, rng = load_config(), random.Random(seed)
     files = sorted((tmp_path / "outlet_files").glob("OPS-*.xlsx"))
