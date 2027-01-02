@@ -96,7 +96,7 @@ def test_decision_in_the_app_rebuilds_notes_deck_and_tracker(tmp_path):
     import shutil
     import validate
     folder = tmp_path / "data"                                        # the example week: KC34's held stock row
-    shutil.copytree(validate.HERE / "examples" / "sample_input", folder, ignore=shutil.ignore_patterns("reports"))
+    shutil.copytree(validate.EXAMPLES / "sample_input", folder, ignore=shutil.ignore_patterns("reports"))
     out = tmp_path / "reports"
     v, _, _ = gui_logic.full_run(folder, WEEK, out)
     countable = (13, 14, 16, 17, 18, 24)                              # rules where an Accept makes the row count

@@ -119,7 +119,7 @@ class App(tk.Tk):
         self.report = None
 
         # No folder given: open on the bundled example week, so a first-time user sees results at once
-        example = validate.HERE / "examples" / "sample_input"
+        example = validate.EXAMPLES / "sample_input"
         self.showing_example = folder is None and example.is_dir()
         base = Path(folder) if folder else (example if self.showing_example else Path.cwd())
         self.folder = tk.StringVar(value=str(base))
@@ -845,7 +845,7 @@ class App(tk.Tk):
         """Switch to one of the ready-made examples shipped with the app, so anyone can try every feature without
         real data.
         """
-        folder = validate.HERE / "examples" / sub
+        folder = validate.EXAMPLES / sub
         if not folder.is_dir():
             messagebox.showwarning("Example not found", f"{folder} isn't there. Download the full release again.")
             return
@@ -1548,7 +1548,7 @@ def selftest() -> int:
     import tempfile
     lines, ok = [], True
     for label, sub in EXAMPLES:
-        folder = validate.HERE / "examples" / sub
+        folder = validate.EXAMPLES / sub
         try:
             week = gui_logic.available_weeks(folder)[0]
             out = Path(tempfile.mkdtemp(prefix="selftest_"))

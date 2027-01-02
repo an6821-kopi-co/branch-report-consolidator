@@ -164,7 +164,8 @@ def test_build_fingerprint_is_recorded(run, tmp_path, monkeypatch):
 
 def test_release_checksums(tmp_path, monkeypatch):
     """The release packaging writes SHA256SUMS.txt with correct hashes of the zip and the .exe."""
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
+    root = Path(__file__).resolve().parents[1]                       # repository: packaging/; submission: lib/packaging/
+    sys.path.insert(0, str(root / "packaging" if (root / "packaging").is_dir() else root / "lib" / "packaging"))
     import build_app
     monkeypatch.setattr(build_app, "DIST", tmp_path)
     monkeypatch.setattr(build_app, "APP_DIR", tmp_path / build_app.NAME)

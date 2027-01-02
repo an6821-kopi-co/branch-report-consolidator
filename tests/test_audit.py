@@ -18,7 +18,7 @@ import outputs  # noqa: E402
 import validate  # noqa: E402
 
 WEEK = dt.date(2026, 11, 22)
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample_input"
+EXAMPLE = validate.EXAMPLES / "sample_input"
 
 
 @pytest.fixture

@@ -46,6 +46,11 @@ from openpyxl.styles import Font, PatternFill
 # Packaged as a Windows .exe (PyInstaller), the app lives next to its config.yaml and examples, which stay
 # outside the .exe so HQ can still edit the rules.
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+# The example data sits beside the code in the repository and the packaged app (examples/), and in data/examples/
+# in the course submission layout (src/, data/, ...). Every module asks for EXAMPLES, so the same code runs from
+# either layout without edits.
+EXAMPLES = HERE / "examples" if (HERE / "examples").is_dir() or not (HERE.parent / "data" / "examples").is_dir() \
+    else HERE.parent / "data" / "examples"
 APP_VERSION = "1.2.2"
 # HQ inputs besides the outlet files, recorded (with a content fingerprint) for every run
 HQ_INPUTS = ("item_master.xlsx", "outlet_master.xlsx", "recipes.xlsx", "POS_export_*.xlsx", "POS_items_*.xlsx",

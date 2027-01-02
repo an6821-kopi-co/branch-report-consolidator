@@ -14,7 +14,10 @@ if errorlevel 1 goto nopython
 %PY% -m venv .venv
 if errorlevel 1 goto failed
 ".venv\Scripts\python.exe" -m pip install --quiet --upgrade pip
-".venv\Scripts\python.exe" -m pip install --quiet -r requirements.txt
+set "REQ=requirements.txt"
+if not exist "%REQ%" set "REQ=..\lib\requirements.txt"
+rem (the course submission keeps requirements.txt in lib\)
+".venv\Scripts\python.exe" -m pip install --quiet -r "%REQ%"
 if errorlevel 1 goto failed
 echo ok> ".venv\installed.ok"
 

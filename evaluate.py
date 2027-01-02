@@ -17,10 +17,15 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import sys
 from collections import Counter
 from pathlib import Path
 
 from openpyxl import load_workbook
+
+# In the course submission layout this file sits in test/ and the code in src/: make the code importable.
+if (Path(__file__).resolve().parents[1] / "src" / "validate.py").exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from validate import Validator
 

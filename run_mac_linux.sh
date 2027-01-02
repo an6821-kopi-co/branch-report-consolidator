@@ -17,7 +17,8 @@ if [ ! -f .venv/installed.ok ]; then
   echo "First run: setting up, this takes about a minute..."
   "$PY" -m venv .venv
   .venv/bin/python -m pip install --quiet --upgrade pip
-  .venv/bin/python -m pip install --quiet -r requirements.txt
+  REQ=requirements.txt; [ -f "$REQ" ] || REQ=../lib/requirements.txt   # course submission: requirements in lib/
+  .venv/bin/python -m pip install --quiet -r "$REQ"
   touch .venv/installed.ok
 fi
 exec .venv/bin/python app.py "$@"

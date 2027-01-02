@@ -25,6 +25,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Repository layout: code and examples/ at ROOT. Course submission layout: this file is in lib/packaging/, the
+# code in src/ and the examples in data/examples/.
+SRC = ROOT if (ROOT / "app.py").exists() else ROOT.parent / "src"
+EXAMPLES_SRC = SRC / "examples" if (SRC / "examples").is_dir() else SRC.parent / "data" / "examples"
 NAME = "BranchReportConsolidator"
 DIST = ROOT / "dist"
 APP_DIR = DIST / NAME
@@ -84,13 +88,13 @@ def build(version: str) -> None:
         cmd += ["--add-data", f"{src}{os.pathsep}{pkg}/{sub}"]
     if sys.platform.startswith("win"):            # mailer imports Outlook's library only when it is used, so
         cmd += ["--hidden-import", "win32com.client"]  # PyInstaller can't see it: name it
-    cmd.append(str(ROOT / "app.py"))
+    cmd.append(str(SRC / "app.py"))
     print(" ".join(cmd))
     subprocess.run(cmd, check=True, cwd=ROOT)
     # Files that stay editable beside the .exe
-    shutil.copy(ROOT / "config.yaml", APP_DIR / "config.yaml")
-    shutil.copytree(ROOT / "setups", APP_DIR / "setups")
-    shutil.copytree(ROOT / "examples", APP_DIR / "examples",
+    shutil.copy(SRC / "config.yaml", APP_DIR / "config.yaml")
+    shutil.copytree(SRC / "setups", APP_DIR / "setups")
+    shutil.copytree(EXAMPLES_SRC, APP_DIR / "examples",
                     ignore=shutil.ignore_patterns("reports", "_facilitator_only", "*.bak"))
     for doc in ("USER_GUIDE.md", "LICENSE"):
         if (ROOT / doc).exists():
